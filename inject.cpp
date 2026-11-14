@@ -1,17 +1,37 @@
-#define UNICODE
-#define _UNICODE
 #include <windows.h>
 #include <tlhelp32.h>
 #include <tchar.h>
-#include <thread>
+#include <format>
 #include <iostream>
-#include <print>
-#include <chrono>
 #include <string>
 #include <span>
 #include "rva.cpp"
 
-using namespace std::chrono_literals;
+static std::uint8_t asmRet[] = {
+    0xC3 // ret
+};
+
+constexpr std::size_t PATCH_OFFSET = 10; // offset of the imm64 right after 0xB8
+constexpr std::size_t PATCH_SIZE = 8;    // size of the imm64
+static std::uint8_t asmStub[] = {
+    0x48, 0x83, 0xEC, 0x28,             // sub rsp,0x28 (shadow space)
+    0x31, 0xC9,                         // xor ecx,ecx (NULL)
+    0x31, 0xD2,                         // xor edx,edx (FALSE)
+    0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, // mov rax, imm64 (pached)
+    0xFF, 0xD0,                         // call rax
+    0x48, 0x83, 0xC4, 0x28,             // add rsp,0x28
+    0xC3                                // ret
+};
+
+constexpr std::size_t PATCH_OFFSET_32 = 5; // offset of the imm32 right after 0xB8
+constexpr std::size_t PATCH_SIZE_32 = 4;   // size of the imm64
+static std::uint8_t asmStub32[] = {
+    0x6A, 0x00,       // push 0 (FALSE)
+    0x6A, 0x00,       // push 0 (NULL)
+    0xB8, 0, 0, 0, 0, // mov eax, imm32 (pached)
+    0xFF, 0xD0,       // call eax
+    0xC3              // ret
+};
 
 static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const std::string &procName, const DWORD dwPID)
 {
@@ -99,32 +119,6 @@ static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code
     return true;
 }
 
-static std::uint8_t asmRet[] = {
-    0xC3 // ret
-};
-
-constexpr std::size_t PATCH_OFFSET = 10; // offset of the imm64 right after 0xB8
-constexpr std::size_t PATCH_SIZE = 8;    // size of the imm64
-static std::uint8_t asmStub[] = {
-    0x48, 0x83, 0xEC, 0x28,             // sub rsp,0x28 (shadow space)
-    0x31, 0xC9,                         // xor ecx,ecx (NULL)
-    0x31, 0xD2,                         // xor edx,edx (FALSE)
-    0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, // mov rax, imm64 (pached)
-    0xFF, 0xD0,                         // call rax
-    0x48, 0x83, 0xC4, 0x28,             // add rsp,0x28
-    0xC3                                // ret
-};
-
-constexpr std::size_t PATCH_OFFSET_32 = 5; // offset of the imm32 right after 0xB8
-constexpr std::size_t PATCH_SIZE_32 = 4;   // size of the imm64
-static std::uint8_t asmStub32[] = {
-    0x6A, 0x00,       // push 0 (FALSE)
-    0x6A, 0x00,       // push 0 (NULL)
-    0xB8, 0, 0, 0, 0, // mov eax, imm32 (pached)
-    0xFF, 0xD0,       // call eax
-    0xC3              // ret
-};
-
 static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
 {
     DWORD exitCode = 0;
@@ -195,57 +189,4 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
 
     std::cout << std::format("Successfully enabled CTRL+C in child process.\n");
     return true;
-}
-
-int main()
-{
-    SetConsoleCtrlHandler(NULL, FALSE);
-
-    // wchar_t cmd[] = L"cmd /K \"echo starting ping && ping -t localhost || echo stopped ping && exit\"";
-    wchar_t cmd[] = L"C:\\Windows\\syswow64\\PING.EXE -n 1000 localhost";
-
-    PROCESS_INFORMATION pi{};
-
-    STARTUPINFO si{};
-    si.cb = sizeof(STARTUPINFO);
-
-    if (!CreateProcess(nullptr, cmd, nullptr, nullptr, FALSE,
-                       CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
-                       nullptr, nullptr, &si, &pi))
-    {
-        std::cout << std::format("CreateProcess failed: {}\n", GetLastError());
-        return 1;
-    }
-    std::cout << std::format("[parent] child pid={}\n", pi.dwProcessId);
-    std::this_thread::sleep_for(1s);
-
-    EnableCtrlCInChild(pi.hProcess, pi.dwProcessId);
-
-    std::cout << std::format("[parent] resuming child\n");
-    std::this_thread::sleep_for(1s);
-
-    ResumeThread(pi.hThread);
-
-    std::this_thread::sleep_for(3s);
-    std::cout << std::format("[parent] sending CTRL_BREAK to group {} (ping prints stats, survives)\n", pi.dwProcessId);
-    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId);
-
-    std::this_thread::sleep_for(3s);
-    std::cout << std::format("[parent] sending CTRL_C to group {} (ping prints stats, terminates)\n", pi.dwProcessId);
-    GenerateConsoleCtrlEvent(CTRL_C_EVENT, pi.dwProcessId);
-
-    if (WaitForSingleObject(pi.hProcess, 3000) == WAIT_TIMEOUT)
-    {
-        std::cout << std::format("[parent] child did not exit in time, terminating\n");
-        TerminateProcess(pi.hProcess, 0);
-    }
-
-    DWORD ec = 0;
-    GetExitCodeProcess(pi.hProcess, &ec);
-    std::cout << std::format("[parent] child exited with code 0x{:x}\n", ec);
-
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    std::cout << std::format("[parent] done\n");
-    return 0;
 }

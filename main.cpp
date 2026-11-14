@@ -1,0 +1,89 @@
+#define UNICODE
+#define _UNICODE
+#include <print>
+#include <windows.h>
+#include <iostream>
+#include <string>
+#include <thread>
+#include "inject.cpp"
+
+using namespace std::chrono_literals;
+
+std::wstring get_tail_command_line()
+{
+    const wchar_t *raw = GetCommandLineW();
+    bool in_quotes = false;
+
+    // Skip argv[0] (the wrapper executable itself)
+    while (*raw)
+    {
+        if (*raw == L'"')
+        {
+            in_quotes = !in_quotes;
+        }
+        else if (!in_quotes && (*raw == L' ' || *raw == L'\t'))
+        {
+            break;
+        }
+        ++raw;
+    }
+
+    // Skip separating whitespace
+    while (*raw == L' ' || *raw == L'\t')
+    {
+        ++raw;
+    }
+
+    return std::wstring(raw);
+}
+
+int main()
+{
+    std::wstring cmd = get_tail_command_line();
+    std::wcout << std::format(L"[parent] running: {}\n", cmd);
+
+    PROCESS_INFORMATION pi{};
+
+    STARTUPINFO si{};
+    si.cb = sizeof(STARTUPINFO);
+
+    if (!CreateProcess(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                       CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
+                       nullptr, nullptr, &si, &pi))
+    {
+        std::cout << std::format("CreateProcess failed: {}\n", GetLastError());
+        return 1;
+    }
+    std::cout << std::format("[parent] child pid={}\n", pi.dwProcessId);
+    std::this_thread::sleep_for(1s);
+
+    EnableCtrlCInChild(pi.hProcess, pi.dwProcessId);
+
+    std::cout << std::format("[parent] resuming child\n");
+    std::this_thread::sleep_for(1s);
+
+    ResumeThread(pi.hThread);
+
+    std::this_thread::sleep_for(3s);
+    std::cout << std::format("[parent] sending CTRL_BREAK to group {} (ping prints stats, survives)\n", pi.dwProcessId);
+    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId);
+
+    std::this_thread::sleep_for(3s);
+    std::cout << std::format("[parent] sending CTRL_C to group {} (ping prints stats, terminates)\n", pi.dwProcessId);
+    GenerateConsoleCtrlEvent(CTRL_C_EVENT, pi.dwProcessId);
+
+    if (WaitForSingleObject(pi.hProcess, 3000) == WAIT_TIMEOUT)
+    {
+        std::cout << std::format("[parent] child did not exit in time, terminating\n");
+        TerminateProcess(pi.hProcess, 0);
+    }
+
+    DWORD ec = 0;
+    GetExitCodeProcess(pi.hProcess, &ec);
+    std::cout << std::format("[parent] child exited with code 0x{:x}\n", ec);
+
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    std::cout << std::format("[parent] done\n");
+    return 0;
+}
