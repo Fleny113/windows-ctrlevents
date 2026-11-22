@@ -26,7 +26,11 @@ BOOL WINAPI handler(DWORD ctrl_type)
 
 int main()
 {
-    SetConsoleCtrlHandler(handler, TRUE);
+    if (!SetConsoleCtrlHandler(handler, TRUE))
+    {
+        std::cout << "Failed to set control handler." << std::endl;
+        return 1;
+    }
 
     std::cout << "Starting the program..." << std::endl;
 

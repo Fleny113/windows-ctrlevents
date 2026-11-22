@@ -166,8 +166,10 @@ jobs:
           & .\main-arm64.exe (Resolve-Path .\tester-arm64.exe).Path
 
       - name: Run ARM32 child on ARM64 host
+        continue-on-error: true
         shell: pwsh
         run: |
+          Write-Host "ARM32 user executables may be unsupported on Windows 11 ARM64."
           & .\main-arm64.exe (Resolve-Path .\tester-arm32.exe).Path
 
       - name: Run I386 child on ARM64 host
