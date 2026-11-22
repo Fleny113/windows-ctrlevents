@@ -13,13 +13,24 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up AMD64 MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $devCmd = Join-Path $vs "Common7\Tools\VsDevCmd.bat"
+
+          & cmd.exe /d /s /c "`"$devCmd`" -no_logo -arch=x64 -host_arch=x64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              Add-Content -Path $env:GITHUB_ENV -Value "$($Matches[1])=$($Matches[2])"
+            }
+          }
 
       - name: Build AMD64 executables
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:X64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
 
@@ -55,13 +66,24 @@ jobs:
           path: amd64-main
 
       - name: Set up I386 MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x86
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $devCmd = Join-Path $vs "Common7\Tools\VsDevCmd.bat"
+
+          & cmd.exe /d /s /c "`"$devCmd`" -no_logo -arch=x86 -host_arch=x64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              Add-Content -Path $env:GITHUB_ENV -Value "$($Matches[1])=$($Matches[2])"
+            }
+          }
 
       - name: Build I386 tester
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X86
           dumpbin /headers tester.exe | Select-String "machine \(x86\)"
 

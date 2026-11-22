@@ -5,7 +5,7 @@
 
 using namespace std::chrono_literals;
 
-WINAPI WINBOOL handler(DWORD ctrl_type)
+BOOL WINAPI handler(DWORD ctrl_type)
 {
     if (ctrl_type == CTRL_C_EVENT)
     {
