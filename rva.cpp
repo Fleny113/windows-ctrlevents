@@ -53,9 +53,19 @@ struct ExportResolveResult
     DWORD rva = 0;
     bool isForwarder = false;
     std::string forwarderString;
+    WORD ordinalIndex = 0;
 };
 
-static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::string &exportName)
+enum class ExportVariant
+{
+    // First match in the name table (the native entry point on ARM64X DLLs).
+    First,
+    // ARM64X (hybrid) DLLs list the same name twice: the native ARM64 entry and
+    // the x64 entry. The x64 entry is the one with the larger ordinal.
+    HybridX64,
+};
+
+static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::string &exportName, ExportVariant variant = ExportVariant::First)
 {
     std::vector<BYTE> fileBuf = ReadFileToBuffer(dllPath);
     size_t fileSize = fileBuf.size();
@@ -113,6 +123,7 @@ static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::
     auto *nameOrdinals = reinterpret_cast<const WORD *>(fileBuf.data() + ordinalsOffset);
     auto *funcRvas = reinterpret_cast<const DWORD *>(fileBuf.data() + funcsOffset);
 
+    std::vector<ExportResolveResult> matches;
     for (DWORD i = 0; i < numNames; i++)
     {
         DWORD nameOffset = RvaToFileOffset(ntGeneric, nameRvas[i], fileSize);
@@ -131,6 +142,7 @@ static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::
 
             ExportResolveResult result;
             result.rva = funcRva;
+            result.ordinalIndex = ordinalIndex;
 
             if (funcRva >= exportDirRva && funcRva < exportDirRva + exportDirSize)
             {
@@ -139,9 +151,63 @@ static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::
                 result.forwarderString = reinterpret_cast<const char *>(fileBuf.data() + fwdOffset);
             }
 
-            return result;
+            matches.push_back(result);
         }
     }
 
-    return {};
+    if (matches.empty())
+        throw std::runtime_error("Export not found: " + exportName);
+
+    std::cout << std::format("[exports] {} matches for {} (variant {})\n", matches.size(), exportName, variant == ExportVariant::HybridX64 ? "HybridX64" : "First");
+    for (const auto &m : matches)
+    {
+        std::cout << std::format("[exports]   ordinalIndex={} rva=0x{:08X}\n", m.ordinalIndex, m.rva);
+    }
+
+    if (variant == ExportVariant::HybridX64)
+    {
+        // Diagnostic: dump the hybrid x64 code range -> entry point table.
+        // Offset and count come from `dumpbin /loadconfig` on KERNEL32.DLL.
+        const DWORD tableRva = 0x00162000;
+        const DWORD tableCount = 0x4BF;
+        const DWORD tableOff = RvaToFileOffset(ntGeneric, tableRva, fileSize);
+        size_t dwords = static_cast<size_t>(tableCount) * 8;
+
+        const size_t availDwords = (fileSize - tableOff) / 4;
+        if (dwords > availDwords)
+            dwords = availDwords;
+        std::cout << std::format("[hybrid] table file offset 0x{:08X}, dwords read {}\n", tableOff, dwords);
+
+        auto dwordAt = [&](size_t idx)
+        {
+            DWORD v = 0;
+            std::memcpy(&v, fileBuf.data() + tableOff + idx * 4, sizeof(v));
+            return v;
+        };
+        for (size_t i = 0; i < dwords; i++)
+        {
+            const DWORD v = dwordAt(i);
+            if (v == 0x000702B0 || v == 0x000F4C30)
+            {
+                std::cout << std::format("[hybrid] hit at dword {}: 0x{:08X}\n", i, v);
+                const size_t from = i >= 6 ? i - 6 : 0;
+                for (size_t j = from; j < i + 7 && j < dwords; j++)
+                    std::cout << std::format("[hybrid]   [{}] = 0x{:08X}\n", j, dwordAt(j));
+            }
+        }
+        std::cout << "[hybrid] first 24 dwords:\n";
+        for (size_t j = 0; j < 24 && j < dwords; j++)
+            std::cout << std::format("[hybrid]   [{}] = 0x{:08X}\n", j, dwordAt(j));
+    }
+
+    if (variant == ExportVariant::First || matches.size() == 1)
+        return matches.front();
+
+    if (matches.size() == 2)
+    {
+        // The x64 entry point is the one with the larger ordinal.
+        return matches[0].ordinalIndex > matches[1].ordinalIndex ? matches[0] : matches[1];
+    }
+
+    throw std::runtime_error("Unexpected number of hybrid exports named " + exportName);
 }

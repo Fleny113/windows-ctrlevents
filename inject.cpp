@@ -57,8 +57,9 @@ static std::uint8_t asmStubArm32[] = {
     0, 0, 0, 0  // imm32 (patched)
 };
 
-constexpr std::size_t PATCH_OFFSET_ARM64 = 8;
+constexpr std::size_t PATCH_OFFSET_ARM64 = 12;
 static std::uint8_t asmStubArm64[] = {
+    0xFD, 0x7B, 0xBF, 0xA9, // stp x29,x30,[sp,#-16]!
     0x00, 0x00, 0x80, 0xD2, // mov x0,#0
     0x01, 0x00, 0x80, 0xD2, // mov x1,#0
     0x02, 0x00, 0x80, 0xD2, // movz x2,#0
@@ -66,6 +67,7 @@ static std::uint8_t asmStubArm64[] = {
     0x02, 0x00, 0xC0, 0xF2, // movk x2,#0,lsl32
     0x02, 0x00, 0xE0, 0xF2, // movk x2,#0,lsl48
     0x40, 0x00, 0x3F, 0xD6, // blr x2
+    0xFD, 0x7B, 0xC1, 0xA8, // ldp x29,x30,[sp],#16
     0xC0, 0x03, 0x5F, 0xD6  // ret
 };
 
@@ -84,7 +86,7 @@ static void PatchArm64Address(std::uint8_t *stub, uintptr_t address)
     }
 }
 
-static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const std::string &procName, const DWORD dwPID)
+static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const std::string &procName, const DWORD dwPID, ExportVariant variant = ExportVariant::First)
 {
     HANDLE hModuleSnap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, dwPID);
     if (hModuleSnap == INVALID_HANDLE_VALUE)
@@ -114,7 +116,17 @@ static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const
         std::wcout << std::format(L" - file path    = {}\n", me32.szExePath);
         std::cout << std::format(" - base address = 0x{:08X}\n", reinterpret_cast<std::uintptr_t>(me32.modBaseAddr));
 
-        auto result = GetExportRva(me32.szExePath, procName);
+        ExportResolveResult result;
+        try
+        {
+            result = GetExportRva(me32.szExePath, procName, variant);
+        }
+        catch (const std::exception &e)
+        {
+            std::cout << std::format("Export lookup failed: {}\n", e.what());
+            CloseHandle(hModuleSnap);
+            return 0;
+        }
 
         std::cout << std::format("Found {} in child process:\n", procName);
         std::cout << std::format(" - rva          = 0x{:08X}\n", result.rva);
@@ -272,7 +284,7 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID, const std::wstring 
         stub = asmRet;
     }
 
-    if (!RunCodeInRemoteThread(hProcess, stub, &exitCode, armThumb))
+    if (!RunCodeInRemoteThread(hProcess, stub, &exitCode, armThumb) || exitCode != 0)
     {
         std::cout << std::format("Failed to create empty thread to load dlls.\n");
         return false;
@@ -280,7 +292,12 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID, const std::wstring 
 
     std::cout << std::format("Successfully created empty thread to load dlls.\n");
 
-    uintptr_t addr = GetRemoteProcAddress(L"kernel32.dll", "SetConsoleCtrlHandler", dwPID);
+    // An x64 child on an ARM64 host must call the x64 entry point, not the native ARM64 one.
+    const ExportVariant variant = (processMachine == IMAGE_FILE_MACHINE_AMD64 && nativeMachine == IMAGE_FILE_MACHINE_ARM64)
+                                      ? ExportVariant::HybridX64
+                                      : ExportVariant::First;
+
+    uintptr_t addr = GetRemoteProcAddress(L"kernel32.dll", "SetConsoleCtrlHandler", dwPID, variant);
 
     if (addr == 0)
     {
@@ -323,10 +340,11 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID, const std::wstring 
         return false;
     }
 
-    // SetConsoleCtrlHandler is successful if the return value is nonzero.
-    if (!RunCodeInRemoteThread(hProcess, stub, &exitCode, armThumb) || exitCode == 0)
+    // SetConsoleCtrlHandler returns a BOOL, so success is exactly 1.
+    // Any other value (e.g. an NTSTATUS such as 0xC000026F) means the stub failed.
+    if (!RunCodeInRemoteThread(hProcess, stub, &exitCode, armThumb) || exitCode != 1)
     {
-        std::cout << std::format("Failed to create thread to enable CTRL+C in child.\n");
+        std::cout << std::format("Failed to create thread to enable CTRL+C in child (exit 0x{:08X}).\n", exitCode);
         return false;
     }
 

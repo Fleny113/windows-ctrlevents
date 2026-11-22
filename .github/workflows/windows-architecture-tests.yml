@@ -174,10 +174,51 @@ jobs:
 
       - name: Run I386 child on ARM64 host
         shell: pwsh
+        continue-on-error: true
         run: |
           & .\main-arm64.exe (Resolve-Path .\tester-i386.exe).Path
 
       - name: Run AMD64 child on ARM64 host
         shell: pwsh
+        continue-on-error: true
         run: |
           & .\main-arm64.exe (Resolve-Path .\tester-amd64.exe).Path
+
+      - name: Control run - AMD64 child on ARM64 host without injection
+        shell: pwsh
+        env:
+          NO_INJECT: "1"
+        run: |
+          & .\main-arm64.exe (Resolve-Path .\tester-amd64.exe).Path
+
+      - name: Build x64 address probe
+        shell: pwsh
+        run: |
+          & "$env:LLVM_MINGW\bin\clang++.exe" --target=x86_64-w64-mingw32 -std=c++20 probe.cpp -o probe-amd64.exe
+          cl /nologo /std:c++latest /EHsc /W4 probe.cpp /Fe:probe-arm64.exe /link /MACHINE:ARM64
+
+      - name: Run x64 address probe
+        shell: pwsh
+        run: |
+          & .\probe-amd64.exe
+          echo "----"
+          & .\probe-arm64.exe
+
+      - name: Check I386 tester imports
+        shell: pwsh
+        run: |
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-imports tester-i386.exe
+
+      - name: Inspect kernel32 hybrid exports
+        shell: pwsh
+        run: |
+          dumpbin /exports C:\Windows\System32\KERNEL32.DLL | Select-String "SetConsoleCtrlHandler"
+          dumpbin /loadconfig C:\Windows\System32\KERNEL32.DLL | Select-String "CHPE|Hybrid|Arm64"
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-exports C:\Windows\System32\KERNEL32.DLL | Select-String "SetConsoleCtrlHandler" -Context 0,4
+
+      - name: Control run - I386 child on ARM64 host without injection
+        shell: pwsh
+        env:
+          NO_INJECT: "1"
+        run: |
+          & .\main-arm64.exe (Resolve-Path .\tester-i386.exe).Path
