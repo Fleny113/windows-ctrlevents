@@ -60,7 +60,7 @@ int main()
     std::cout << std::format("[parent] child pid={}\n", pi.dwProcessId);
     std::this_thread::sleep_for(1s);
 
-    EnableCtrlCInChild(pi.hProcess, pi.dwProcessId);
+    EnableCtrlCInChild(pi.hProcess, pi.dwProcessId, cmd);
 
     std::cout << std::format("[parent] resuming child\n");
     std::this_thread::sleep_for(1s);

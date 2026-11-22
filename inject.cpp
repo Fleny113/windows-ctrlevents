@@ -4,6 +4,8 @@
 #include <iostream>
 #include <string>
 #include <span>
+#include <filesystem>
+#include <fstream>
 #include "rva.cpp"
 
 static std::uint8_t asmRet[] = {
@@ -58,7 +60,7 @@ static std::uint8_t asmStubArm32[] = {
 constexpr std::size_t PATCH_OFFSET_ARM64 = 8;
 static std::uint8_t asmStubArm64[] = {
     0x00, 0x00, 0x80, 0xD2, // mov x0,#0
-    0x00, 0x00, 0x80, 0xD2, // mov x1,#0
+    0x01, 0x00, 0x80, 0xD2, // mov x1,#0
     0x02, 0x00, 0x80, 0xD2, // movz x2,#0
     0x02, 0x00, 0xA0, 0xF2, // movk x2,#0,lsl16
     0x02, 0x00, 0xC0, 0xF2, // movk x2,#0,lsl32
@@ -133,6 +135,38 @@ static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const
     return 0;
 }
 
+static USHORT GetExecutableMachine(const std::wstring &path)
+{
+    std::ifstream file(std::filesystem::path(path), std::ios::binary);
+    if (!file)
+    {
+        return IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+
+    IMAGE_DOS_HEADER dos{};
+    if (!file.read(reinterpret_cast<char *>(&dos), sizeof(dos)) ||
+        dos.e_magic != IMAGE_DOS_SIGNATURE)
+    {
+        return IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+
+    file.seekg(dos.e_lfanew, std::ios::beg);
+    DWORD signature = 0;
+    if (!file.read(reinterpret_cast<char *>(&signature), sizeof(signature)) ||
+        signature != IMAGE_NT_SIGNATURE)
+    {
+        return IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+
+    IMAGE_FILE_HEADER fileHeader{};
+    if (!file.read(reinterpret_cast<char *>(&fileHeader), sizeof(fileHeader)))
+    {
+        return IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+
+    return fileHeader.Machine;
+}
+
 static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code, DWORD *exitCode, bool armThumb = false)
 {
     LPVOID alloc = VirtualAllocEx(hProcess, nullptr, code.size(), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -194,7 +228,7 @@ static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code
     return true;
 }
 
-static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
+static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID, const std::wstring &childPath)
 {
     DWORD exitCode = 0;
 
@@ -207,19 +241,25 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
     }
 
     bool isRunningUnderWow64 = processMachine != IMAGE_FILE_MACHINE_UNKNOWN;
-    std::cout << std::format("Child process is {} running under WOW64.\n", isRunningUnderWow64 ? "" : "not");
+    std::cout << std::format("Child process is {}running under WOW64.\n", isRunningUnderWow64 ? "" : "not ");
     std::cout << std::format(" - processMachine = 0x{:04X}\n", processMachine);
     std::cout << std::format(" - nativeMachine  = 0x{:04X}\n", nativeMachine);
 
-    if (!isRunningUnderWow64)
+    processMachine = GetExecutableMachine(childPath);
+    if (processMachine == IMAGE_FILE_MACHINE_UNKNOWN)
     {
-        processMachine = nativeMachine;
+        if (!isRunningUnderWow64)
+        {
+            processMachine = nativeMachine;
+        }
     }
 
     std::span<std::uint8_t> stub;
-    bool armThumb = processMachine == IMAGE_FILE_MACHINE_ARM; // ARM32 uses Thumb mode for function calls
+    bool armThumb = processMachine == IMAGE_FILE_MACHINE_ARM ||
+                    processMachine == IMAGE_FILE_MACHINE_ARMNT;
 
-    if (processMachine == IMAGE_FILE_MACHINE_ARM)
+    if (processMachine == IMAGE_FILE_MACHINE_ARM ||
+        processMachine == IMAGE_FILE_MACHINE_ARMNT)
     {
         stub = asmRetArm32;
     }
@@ -255,7 +295,8 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
         memcpy(&asmStub32[PATCH_OFFSET_32], &addr, PATCH_SIZE_32);
         stub = asmStub32;
     }
-    else if (processMachine == IMAGE_FILE_MACHINE_ARM)
+    else if (processMachine == IMAGE_FILE_MACHINE_ARM ||
+             processMachine == IMAGE_FILE_MACHINE_ARMNT)
     {
         std::cout << std::format("Child process is 32-bit ARM.\n");
 
