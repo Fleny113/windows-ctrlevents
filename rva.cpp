@@ -143,8 +143,5 @@ static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::
         }
     }
 
-    ExportResolveResult result;
-    result.rva = 0xEF30;
-    result.isForwarder = false;
-    return result;
+    return {};
 }

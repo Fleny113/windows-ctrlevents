@@ -114,9 +114,11 @@ static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code
 
     std::cout << std::format("RemoteCode: The thread {} exited with code 0x{:08X}\n", threadId, *exitCode);
 
+    bool remoteThreadSucceeded = !(*exitCode & 0x80000000u);
+
     CloseHandle(hThread);
     VirtualFreeEx(hProcess, alloc, 0, MEM_RELEASE);
-    return true;
+    return remoteThreadSucceeded;
 }
 
 static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
@@ -130,7 +132,7 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
 
     std::cout << std::format("Successfully created empty thread to load dlls.\n");
 
-    uintptr_t addr = GetRemoteProcAddress(L"kernel32.dll", "SetConsoleCtrlHandler\n", dwPID);
+    uintptr_t addr = GetRemoteProcAddress(L"kernel32.dll", "SetConsoleCtrlHandler", dwPID);
 
     if (addr == 0)
     {
