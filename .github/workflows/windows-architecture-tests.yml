@@ -1,0 +1,74 @@
+name: Windows architecture tests
+
+on:
+  push:
+
+jobs:
+  amd64:
+    name: AMD64 build and test
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up AMD64 MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build AMD64 executables
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:X64
+          cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
+
+          dumpbin /headers main.exe | Select-String "machine \((x64|AMD64)\)"
+          dumpbin /headers tester.exe | Select-String "machine \((x64|AMD64)\)"
+
+      - name: Run AMD64 test
+        shell: pwsh
+        run: |
+          $tester = (Resolve-Path .\tester.exe).Path
+          & .\main.exe $tester
+
+      - name: Upload AMD64 main
+        uses: actions/upload-artifact@v7
+        with:
+          name: amd64-main
+          path: main.exe
+          if-no-files-found: error
+
+  i386:
+    name: I386 build and test
+    runs-on: windows-latest
+    needs: amd64
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Download AMD64 main
+        uses: actions/download-artifact@v8
+        with:
+          name: amd64-main
+          path: amd64-main
+
+      - name: Set up I386 MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build I386 tester
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X86
+          dumpbin /headers tester.exe | Select-String "machine \(x86\)"
+
+      - name: Run AMD64 main with I386 tester
+        shell: pwsh
+        run: |
+          $tester = (Resolve-Path .\tester.exe).Path
+          $main = (Resolve-Path .\amd64-main\main.exe).Path
+          dumpbin /headers $main | Select-String "machine \((x64|AMD64)\)"
+          & $main $tester
