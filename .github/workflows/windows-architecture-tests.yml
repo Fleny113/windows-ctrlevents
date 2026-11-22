@@ -94,3 +94,88 @@ jobs:
           $main = (Resolve-Path .\amd64-main\main.exe).Path
           dumpbin /headers $main | Select-String "machine \((x64|AMD64)\)"
           & $main $tester
+
+  arm64:
+    name: ARM64 host architecture tests
+    runs-on: windows-11-arm
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up ARM64 MSVC environment
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          $devCmd = Join-Path $vs "Common7\Tools\VsDevCmd.bat"
+
+          & cmd.exe /d /s /c "`"$devCmd`" -no_logo -arch=arm64 -host_arch=arm64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              Add-Content -Path $env:GITHUB_ENV -Value "$($Matches[1])=$($Matches[2])"
+            }
+          }
+
+      - name: Download Windows ARM cross toolchain
+        shell: pwsh
+        run: |
+          $tag = "20261117"
+          $archive = "$env:RUNNER_TEMP\llvm-mingw.zip"
+          $destination = "$env:RUNNER_TEMP\llvm-mingw"
+          Invoke-WebRequest `
+            -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$tag/llvm-mingw-$tag-ucrt-x86_64.zip" `
+            -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $destination -Force
+          $toolchain = Get-ChildItem $destination -Directory | Select-Object -First 1
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $toolchain.FullName "bin")
+          "LLVM_MINGW=$($toolchain.FullName)" >> $env:GITHUB_ENV
+
+      - name: Build ARM64 host and test executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main-arm64.exe /link /MACHINE:ARM64
+          cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester-arm64.exe /link /MACHINE:ARM64
+          dumpbin /headers main-arm64.exe | Select-String "ARM64"
+          dumpbin /headers tester-arm64.exe | Select-String "ARM64"
+
+          & "$env:LLVM_MINGW\bin\clang++.exe" `
+            --target=x86_64-w64-mingw32 `
+            -std=c++20 tester.cpp -o tester-amd64.exe
+
+          & "$env:LLVM_MINGW\bin\clang++.exe" `
+            --target=i686-w64-mingw32 `
+            -std=c++20 tester.cpp -o tester-i386.exe
+
+          & "$env:LLVM_MINGW\bin\clang++.exe" `
+            --target=armv7-w64-mingw32 `
+            -std=c++20 tester.cpp -o tester-arm32.exe
+
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --file-headers tester-amd64.exe |
+            Select-String "Machine"
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --file-headers tester-i386.exe |
+            Select-String "Machine"
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --file-headers tester-arm32.exe |
+            Select-String "Machine"
+
+      - name: Run ARM64 child on ARM64 host
+        shell: pwsh
+        run: |
+          & .\main-arm64.exe (Resolve-Path .\tester-arm64.exe).Path
+
+      - name: Run ARM32 child on ARM64 host
+        shell: pwsh
+        run: |
+          & .\main-arm64.exe (Resolve-Path .\tester-arm32.exe).Path
+
+      - name: Run I386 child on ARM64 host
+        shell: pwsh
+        run: |
+          & .\main-arm64.exe (Resolve-Path .\tester-i386.exe).Path
+
+      - name: Run AMD64 child on ARM64 host
+        shell: pwsh
+        run: |
+          & .\main-arm64.exe (Resolve-Path .\tester-amd64.exe).Path

@@ -11,6 +11,16 @@ static std::uint8_t asmRet[] = {
     0xC3        // ret
 };
 
+static std::uint8_t asmRetArm32[] = {
+    0x00, 0x20, // movs r0,#0
+    0x70, 0x47  // bx lr
+};
+
+static std::uint8_t asmRetArm64[] = {
+    0x00, 0x00, 0x80, 0xD2, // mov x0,#0
+    0xC0, 0x03, 0x5F, 0xD6  // ret
+};
+
 constexpr std::size_t PATCH_OFFSET = 10; // offset of the imm64 right after 0xB8
 constexpr std::size_t PATCH_SIZE = 8;    // size of the imm64
 static std::uint8_t asmStub[] = {
@@ -32,6 +42,45 @@ static std::uint8_t asmStub32[] = {
     0xFF, 0xD0,       // call eax
     0xC3              // ret
 };
+
+constexpr std::size_t PATCH_OFFSET_ARM32 = 12;
+constexpr std::size_t PATCH_SIZE_ARM32 = 4;
+static std::uint8_t asmStubArm32[] = {
+    0x00, 0x20, // movs r0,#0
+    0x00, 0x21, // movs r1,#0
+    0x01, 0x4A, // ldr r2,[pc,#4]
+    0x90, 0x47, // blx r2
+    0x70, 0x47, // bx lr
+    0x00, 0x00, // padding
+    0, 0, 0, 0  // imm32 (patched)
+};
+
+constexpr std::size_t PATCH_OFFSET_ARM64 = 8;
+static std::uint8_t asmStubArm64[] = {
+    0x00, 0x00, 0x80, 0xD2, // mov x0,#0
+    0x01, 0x00, 0x80, 0xD2, // mov x1,#0
+    0x02, 0x00, 0x80, 0xD2, // movz x2,#0
+    0x02, 0x00, 0xA0, 0xF2, // movk x2,#0,lsl16
+    0x02, 0x00, 0xC0, 0xF2, // movk x2,#0,lsl32
+    0x02, 0x00, 0xE0, 0xF2, // movk x2,#0,lsl48
+    0x40, 0x00, 0x3F, 0xD6, // blr x2
+    0xC0, 0x03, 0x5F, 0xD6  // ret
+};
+
+static void PatchArm64Address(std::uint8_t *stub, uintptr_t address)
+{
+    for (size_t i = 0; i < 4; ++i)
+    {
+        std::uint32_t instruction = 0;
+        memcpy(&instruction, stub + PATCH_OFFSET_ARM64 + i * 4, sizeof(instruction));
+
+        instruction &= ~(0xFFFFu << 5);
+        const std::uint32_t imm16 = static_cast<std::uint32_t>((address >> (i * 16)) & 0xFFFFu);
+        instruction |= imm16 << 5;
+
+        memcpy(stub + PATCH_OFFSET_ARM64 + i * 4, &instruction, sizeof(instruction));
+    }
+}
 
 static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const std::string &procName, const DWORD dwPID)
 {
@@ -84,7 +133,7 @@ static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const
     return 0;
 }
 
-static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code, DWORD *exitCode)
+static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code, DWORD *exitCode, bool armThumb = false)
 {
     LPVOID alloc = VirtualAllocEx(hProcess, nullptr, code.size(), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!alloc)
@@ -101,7 +150,11 @@ static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code
 
     DWORD threadId = 0;
 
-    HANDLE hThread = CreateRemoteThread(hProcess, nullptr, 0, (LPTHREAD_START_ROUTINE)alloc, nullptr, 0, &threadId);
+    auto startAddress = armThumb
+                            ? reinterpret_cast<LPTHREAD_START_ROUTINE>(reinterpret_cast<uintptr_t>(alloc) | 1)
+                            : static_cast<LPTHREAD_START_ROUTINE>(alloc);
+
+    HANDLE hThread = CreateRemoteThread(hProcess, nullptr, 0, startAddress, nullptr, 0, &threadId);
     if (!hThread)
     {
         VirtualFreeEx(hProcess, alloc, 0, MEM_RELEASE);
@@ -122,7 +175,42 @@ static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code
 static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
 {
     DWORD exitCode = 0;
-    if (!RunCodeInRemoteThread(hProcess, asmRet, &exitCode))
+
+    USHORT processMachine = 0;
+    USHORT nativeMachine = 0;
+    if (!IsWow64Process2(hProcess, &processMachine, &nativeMachine))
+    {
+        std::cout << std::format("IsWow64Process2 failed: {}\n", GetLastError());
+        return false;
+    }
+
+    bool isRunningUnderWow64 = processMachine != IMAGE_FILE_MACHINE_UNKNOWN;
+    std::cout << std::format("Child process is {} running under WOW64.\n", isRunningUnderWow64 ? "" : "not");
+    std::cout << std::format(" - processMachine = 0x{:04X}\n", processMachine);
+    std::cout << std::format(" - nativeMachine  = 0x{:04X}\n", nativeMachine);
+
+    if (!isRunningUnderWow64)
+    {
+        processMachine = nativeMachine;
+    }
+
+    std::span<std::uint8_t> stub;
+    bool armThumb = processMachine == IMAGE_FILE_MACHINE_ARM; // ARM32 uses Thumb mode for function calls
+
+    if (processMachine == IMAGE_FILE_MACHINE_ARM)
+    {
+        stub = asmRetArm32;
+    }
+    else if (processMachine == IMAGE_FILE_MACHINE_ARM64)
+    {
+        stub = asmRetArm64;
+    }
+    else
+    {
+        stub = asmRet;
+    }
+
+    if (!RunCodeInRemoteThread(hProcess, stub, &exitCode, armThumb))
     {
         std::cout << std::format("Failed to create empty thread to load dlls.\n");
         return false;
@@ -138,50 +226,42 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
         return false;
     }
 
-    USHORT processMachine = 0;
-    USHORT nativeMachine = 0;
-
-    if (!IsWow64Process2(hProcess, &processMachine, &nativeMachine))
-    {
-        std::cout << std::format("IsWow64Process2 failed: {}\n", GetLastError());
-        return false;
-    }
-
-    std::span<std::uint8_t> asmStubToUse;
-    bool isRunningUnderWow64 = processMachine != IMAGE_FILE_MACHINE_UNKNOWN;
-
-    std::cout << std::format("Child process is {} running under WOW64.\n", isRunningUnderWow64 ? "" : "not");
-    std::cout << std::format(" - processMachine = 0x{:04X}\n", processMachine);
-    std::cout << std::format(" - nativeMachine  = 0x{:04X}\n", nativeMachine);
-
-    if (!isRunningUnderWow64)
-    {
-        processMachine = nativeMachine;
-    }
-
     if (processMachine == IMAGE_FILE_MACHINE_I386)
     {
         std::cout << std::format("Child process is 32-bit x86_64.\n");
 
         memcpy(&asmStub32[PATCH_OFFSET_32], &addr, PATCH_SIZE_32);
-        asmStubToUse = asmStub32;
+        stub = asmStub32;
+    }
+    else if (processMachine == IMAGE_FILE_MACHINE_ARM)
+    {
+        std::cout << std::format("Child process is 32-bit ARM.\n");
+
+        memcpy(&asmStubArm32[PATCH_OFFSET_ARM32], &addr, PATCH_SIZE_ARM32);
+        stub = asmStubArm32;
     }
     else if (processMachine == IMAGE_FILE_MACHINE_AMD64)
     {
         std::cout << std::format("Child process is 64-bit x86_64.\n");
 
         memcpy(&asmStub[PATCH_OFFSET], &addr, PATCH_SIZE);
-        asmStubToUse = asmStub;
+        stub = asmStub;
     }
+    else if (processMachine == IMAGE_FILE_MACHINE_ARM64)
+    {
+        std::cout << std::format("Child process is 64-bit ARM64.\n");
 
-    if (asmStubToUse.size() == 0)
+        PatchArm64Address(asmStubArm64, addr);
+        stub = asmStubArm64;
+    }
+    else
     {
         std::cout << std::format("Failed to determine which stub to use.\n");
         return false;
     }
 
     // SetConsoleCtrlHandler is successful if the return value is nonzero.
-    if (!RunCodeInRemoteThread(hProcess, asmStubToUse, &exitCode) || exitCode == 0)
+    if (!RunCodeInRemoteThread(hProcess, stub, &exitCode, armThumb) || exitCode == 0)
     {
         std::cout << std::format("Failed to create thread to enable CTRL+C in child.\n");
         return false;
