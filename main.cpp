@@ -68,11 +68,11 @@ int main()
     ResumeThread(pi.hThread);
 
     std::this_thread::sleep_for(3s);
-    std::cout << std::format("[parent] sending CTRL_BREAK to group {} (ping prints stats, survives)\n", pi.dwProcessId);
+    std::cout << std::format("[parent] sending CTRL_BREAK to group {}\n", pi.dwProcessId);
     GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId);
 
     std::this_thread::sleep_for(3s);
-    std::cout << std::format("[parent] sending CTRL_C to group {} (ping prints stats, terminates)\n", pi.dwProcessId);
+    std::cout << std::format("[parent] sending CTRL_C to group {}\n", pi.dwProcessId);
     GenerateConsoleCtrlEvent(CTRL_C_EVENT, pi.dwProcessId);
 
     if (WaitForSingleObject(pi.hProcess, 3000) == WAIT_TIMEOUT)

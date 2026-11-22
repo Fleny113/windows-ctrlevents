@@ -1,6 +1,5 @@
 #include <windows.h>
 #include <tlhelp32.h>
-#include <tchar.h>
 #include <format>
 #include <iostream>
 #include <string>
