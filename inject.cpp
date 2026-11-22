@@ -161,9 +161,31 @@ static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code
         return false;
     }
 
-    WaitForSingleObject(hThread, INFINITE);
+    DWORD waitResult = WaitForSingleObject(hThread, 2000);
+    if (waitResult == WAIT_TIMEOUT)
+    {
+        std::cout << std::format("RemoteCode: The thread {} did not exit in time.\n", threadId);
+        TerminateThread(hThread, 0xFFFFFFFF);
+        CloseHandle(hThread);
+        VirtualFreeEx(hProcess, alloc, 0, MEM_RELEASE);
+        return false;
+    }
 
-    GetExitCodeThread(hThread, exitCode);
+    if (waitResult != WAIT_OBJECT_0)
+    {
+        std::cout << std::format("RemoteCode: WaitForSingleObject failed: {}\n", GetLastError());
+        CloseHandle(hThread);
+        VirtualFreeEx(hProcess, alloc, 0, MEM_RELEASE);
+        return false;
+    }
+
+    if (!GetExitCodeThread(hThread, exitCode))
+    {
+        std::cout << std::format("RemoteCode: GetExitCodeThread failed: {}\n", GetLastError());
+        CloseHandle(hThread);
+        VirtualFreeEx(hProcess, alloc, 0, MEM_RELEASE);
+        return false;
+    }
 
     std::cout << std::format("RemoteCode: The thread {} exited with code 0x{:08X}\n", threadId, *exitCode);
 
