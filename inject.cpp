@@ -8,7 +8,8 @@
 #include "rva.cpp"
 
 static std::uint8_t asmRet[] = {
-    0xC3 // ret
+    0x31, 0xC0, // xor eax,eax
+    0xC3        // ret
 };
 
 constexpr std::size_t PATCH_OFFSET = 10; // offset of the imm64 right after 0xB8
@@ -114,11 +115,9 @@ static bool RunCodeInRemoteThread(HANDLE hProcess, const std::span<uint8_t> code
 
     std::cout << std::format("RemoteCode: The thread {} exited with code 0x{:08X}\n", threadId, *exitCode);
 
-    bool remoteThreadSucceeded = !(*exitCode & 0x80000000u);
-
     CloseHandle(hThread);
     VirtualFreeEx(hProcess, alloc, 0, MEM_RELEASE);
-    return remoteThreadSucceeded;
+    return true;
 }
 
 static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)

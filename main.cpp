@@ -39,6 +39,9 @@ std::wstring get_tail_command_line()
 
 int main()
 {
+    std::cout.setf(std::ios::unitbuf);
+    std::wcout.setf(std::ios::unitbuf);
+
     std::wstring cmd = get_tail_command_line();
     std::wcout << std::format(L"[parent] running: {}\n", cmd);
 
