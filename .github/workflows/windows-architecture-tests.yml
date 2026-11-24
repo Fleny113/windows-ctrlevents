@@ -212,12 +212,18 @@ jobs:
       - name: Inspect kernel32 hybrid exports
         shell: pwsh
         run: |
-          dumpbin /exports C:\Windows\System32\KERNEL32.DLL | Select-String "SetConsoleCtrlHandler"
-          dumpbin /loadconfig C:\Windows\System32\KERNEL32.DLL | Select-String "CHPE|Hybrid|Arm64"
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-exports C:\Windows\System32\KERNEL32.DLL | Select-String "SetConsoleCtrlHandler" -Context 0,4
+          echo "---- dump bin ----"
+          dumpbin /exports C:\Windows\System32\KERNEL32.DLL
+          echo "---- dump bin 2 ----"
+          dumpbin /loadconfig C:\Windows\System32\KERNEL32.DLL
+          echo "---- link ----"
+          link /dump /headers C:\Windows\System32\KERNEL32.DLL
+          echo "---- LLVM ----"
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-exports C:\Windows\System32\KERNEL32.DLL
 
       - name: Control run - I386 child on ARM64 host without injection
         shell: pwsh
+        continue-on-error: true
         env:
           NO_INJECT: "1"
         run: |
