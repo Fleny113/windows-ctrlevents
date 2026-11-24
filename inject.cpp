@@ -86,7 +86,7 @@ static void PatchArm64Address(std::uint8_t *stub, uintptr_t address)
     }
 }
 
-static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const std::string &procName, const DWORD dwPID, ExportVariant variant = ExportVariant::First)
+static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const std::string &procName, const DWORD dwPID)
 {
     HANDLE hModuleSnap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, dwPID);
     if (hModuleSnap == INVALID_HANDLE_VALUE)
@@ -119,7 +119,7 @@ static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const
         ExportResolveResult result;
         try
         {
-            result = GetExportRva(me32.szExePath, procName, variant);
+            result = GetExportRva(me32.szExePath, procName);
         }
         catch (const std::exception &e)
         {
@@ -291,13 +291,7 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID, const std::wstring 
     }
 
     std::cout << std::format("Successfully created empty thread to load dlls.\n");
-
-    // An x64 child on an ARM64 host must call the x64 entry point, not the native ARM64 one.
-    const ExportVariant variant = (processMachine == IMAGE_FILE_MACHINE_AMD64 && nativeMachine == IMAGE_FILE_MACHINE_ARM64)
-                                      ? ExportVariant::HybridX64
-                                      : ExportVariant::First;
-
-    uintptr_t addr = GetRemoteProcAddress(L"kernel32.dll", "SetConsoleCtrlHandler", dwPID, variant);
+    uintptr_t addr = GetRemoteProcAddress(L"kernel32.dll", "SetConsoleCtrlHandler", dwPID);
 
     if (addr == 0)
     {
