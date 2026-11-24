@@ -92,20 +92,6 @@ jobs:
         with:
           arch: arm64
 
-      - name: Dump KERNEL32 exports and load config
-        shell: pwsh
-        run: |
-          $k = "C:\Windows\System32\KERNEL32.DLL"
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-exports $k > kernel32-exports.txt
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-load-config $k > kernel32-loadconfig.txt
-
-      - name: Upload KERNEL32 dumps
-        uses: actions/upload-artifact@v7
-        with:
-          name: kernel32-dumps
-          path: kernel32-*.txt
-          if-no-files-found: error
-
       - name: Download Windows ARM cross toolchain
         shell: pwsh
         run: |
@@ -119,6 +105,20 @@ jobs:
           $toolchain = Get-ChildItem $destination -Directory | Select-Object -First 1
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $toolchain.FullName "bin")
           "LLVM_MINGW=$($toolchain.FullName)" >> $env:GITHUB_ENV
+
+      - name: Dump KERNEL32 exports and load config
+        shell: pwsh
+        run: |
+          $k = "C:\Windows\System32\KERNEL32.DLL"
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-exports $k > kernel32-exports.txt
+          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-load-config $k > kernel32-loadconfig.txt
+
+      - name: Upload KERNEL32 dumps
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel32-dumps
+          path: kernel32-*.txt
+          if-no-files-found: error
 
       - name: Build ARM64 host and test executables
         shell: pwsh
