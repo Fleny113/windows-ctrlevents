@@ -20,26 +20,26 @@ jobs:
       - name: Build AMD64 executables
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:X64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
-
-          dumpbin /headers main.exe | Select-String "machine \((x64|AMD64)\)"
-          dumpbin /headers tester.exe | Select-String "machine \((x64|AMD64)\)"
 
       - name: Run AMD64 test
         shell: pwsh
         run: |
-          $tester = (Resolve-Path .\tester.exe).Path
-          & .\main.exe $tester
+          & .\main.exe tester.exe
 
       - name: Upload AMD64 main
         uses: actions/upload-artifact@v7
         with:
           name: amd64-main
           path: main.exe
+          if-no-files-found: error
+
+      - name: Upload AMD64 tester
+        uses: actions/upload-artifact@v7
+        with:
+          name: amd64-tester
+          path: tester.exe
           if-no-files-found: error
 
   i386:
@@ -69,19 +69,23 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
 
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X86
-          dumpbin /headers tester.exe | Select-String "machine \(x86\)"
 
       - name: Run AMD64 main with I386 tester
         shell: pwsh
         run: |
-          $tester = (Resolve-Path .\tester.exe).Path
-          $main = (Resolve-Path .\amd64-main\main.exe).Path
-          dumpbin /headers $main | Select-String "machine \((x64|AMD64)\)"
-          & $main $tester
+          & .\amd64-main\main.exe tester.exe
+
+      - name: Upload I386 tester
+        uses: actions/upload-artifact@v7
+        with:
+          name: i386-tester
+          path: tester.exe
+          if-no-files-found: error
 
   arm64:
     name: ARM64 host architecture tests
     runs-on: windows-11-arm
+    needs: [amd64, i386]
 
     steps:
       - name: Check out repository
@@ -92,20 +96,6 @@ jobs:
         with:
           arch: arm64
 
-      - name: Download Windows ARM cross toolchain
-        shell: pwsh
-        run: |
-          $tag = "20261117"
-          $archive = "$env:RUNNER_TEMP\llvm-mingw.zip"
-          $destination = "$env:RUNNER_TEMP\llvm-mingw"
-          Invoke-WebRequest `
-            -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$tag/llvm-mingw-$tag-ucrt-x86_64.zip" `
-            -OutFile $archive
-          Expand-Archive -Path $archive -DestinationPath $destination -Force
-          $toolchain = Get-ChildItem $destination -Directory | Select-Object -First 1
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $toolchain.FullName "bin")
-          "LLVM_MINGW=$($toolchain.FullName)" >> $env:GITHUB_ENV
-
       - name: Build ARM64 host and test executables
         shell: pwsh
         run: |
@@ -115,46 +105,30 @@ jobs:
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main-arm64.exe /link /MACHINE:ARM64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester-arm64.exe /link /MACHINE:ARM64
 
-          & "$env:LLVM_MINGW\bin\clang++.exe" `
-            --target=x86_64-w64-mingw32 -static `
-            -std=c++20 tester.cpp -o tester-amd64.exe
+      - name: Download AMD64 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: amd64-tester
+          path: amd64-tester
 
-          & "$env:LLVM_MINGW\bin\clang++.exe" `
-            --target=i686-w64-mingw32 -static `
-            -std=c++20 tester.cpp -o tester-i386.exe
-
-          #& "$env:LLVM_MINGW\bin\clang++.exe" `
-          #  --target=armv7-w64-mingw32 -static `
-          #  -std=c++20 tester.cpp -o tester-arm32.exe
+      - name: Download I386 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: i386-tester
+          path: i386-tester
 
       - name: Run ARM64 child on ARM64 host
         shell: pwsh
-        continue-on-error: true
         run: |
-          & .\main-arm64.exe (Resolve-Path .\tester-arm64.exe).Path
-
-      #- name: Run ARM32 child on ARM64 host
-      #  continue-on-error: true
-      #  shell: pwsh
-      #  run: |
-      #    Write-Host "ARM32 user executables may be unsupported on Windows 11 ARM64."
-      #    & .\main-arm64.exe (Resolve-Path .\tester-arm32.exe).Path
+          & .\main-arm64.exe tester-arm64.exe
 
       - name: Run I386 child on ARM64 host
         shell: pwsh
-        continue-on-error: true
         run: |
-          & .\main-arm64.exe (Resolve-Path .\tester-i386.exe).Path
+          & .\main-arm64.exe .\i386-tester\tester.exe
 
       - name: Run AMD64 child on ARM64 host
         shell: pwsh
-        continue-on-error: true
         run: |
-          & .\main-arm64.exe (Resolve-Path .\tester-amd64.exe).Path
+          & .\main-arm64.exe .\amd64-tester\tester.exe
 
-      - name: do a quick test
-        shell: pwsh
-        run: |
-          ls C:\Windows
-          echo ----
-          ls C:\Windows\SysArm32

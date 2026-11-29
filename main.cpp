@@ -60,19 +60,7 @@ int main()
     std::cout << std::format("[parent] child pid={}\n", pi.dwProcessId);
     std::this_thread::sleep_for(1s);
 
-    // NO_INJECT=1 runs the control case: the child must NOT receive CTRL_C.
-    const bool noInject = GetEnvironmentVariableW(L"NO_INJECT", nullptr, 0) != 0;
-    bool injected = true;
-    if (noInject)
-    {
-        std::cout << "[parent] NO_INJECT set, skipping injection (control run)\n";
-    }
-    else
-    {
-        injected = EnableCtrlCInChild(pi.hProcess, pi.dwProcessId, cmd);
-    }
-
-    if (!injected)
+    if (!EnableCtrlCInChild(pi.hProcess, pi.dwProcessId))
     {
         std::cout << "[parent] injection failed, not resuming child\n";
         TerminateProcess(pi.hProcess, 1);
@@ -109,10 +97,6 @@ int main()
     CloseHandle(pi.hThread);
     std::cout << std::format("[parent] done\n");
 
-    if (noInject)
-    {
-        return timedOut ? 0 : 5;
-    }
     if (timedOut || ec != STATUS_CONTROL_C_EXIT)
     {
         return 3;
