@@ -326,23 +326,16 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID)
 {
     DWORD exitCode = 0;
 
-    USHORT processMachine = 0;
-    USHORT nativeMachine = 0;
-    if (!IsWow64Process2(hProcess, &processMachine, &nativeMachine))
+    // Ask Windows which architecture this process actually runs as. This covers WOW64 children (i386),
+    // x64 children on an ARM64 host, and ARM64X images, without reading the file on disk.
+    PROCESS_MACHINE_INFORMATION machineInfo{};
+    if (!GetProcessInformation(hProcess, ProcessMachineTypeInfo, &machineInfo, sizeof(machineInfo)))
     {
-        std::cout << std::format("IsWow64Process2 failed: {}\n", GetLastError());
+        std::cout << std::format("GetProcessInformation(ProcessMachineTypeInfo) failed: {}\n", GetLastError());
         return false;
     }
-
-    bool isRunningUnderWow64 = processMachine != IMAGE_FILE_MACHINE_UNKNOWN;
-    std::cout << std::format("Child process is {}running under WOW64.\n", isRunningUnderWow64 ? "" : "not ");
+    const USHORT processMachine = machineInfo.ProcessMachine;
     std::cout << std::format(" - processMachine = 0x{:04X}\n", processMachine);
-    std::cout << std::format(" - nativeMachine  = 0x{:04X}\n", nativeMachine);
-
-    if (!isRunningUnderWow64)
-    {
-        processMachine = nativeMachine;
-    }
 
     std::span<std::uint8_t> stub;
     if (processMachine == IMAGE_FILE_MACHINE_ARM64)
