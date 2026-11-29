@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <fstream>
 #include <iostream>
+#include <cstring>
 
 // Reads a whole file into a buffer. Simple and fine for kernel32-sized DLLs.
 static std::vector<BYTE> ReadFileToBuffer(const std::wstring &path)
@@ -108,6 +109,26 @@ static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::
     auto *nameOrdinals = reinterpret_cast<const WORD *>(fileBuf.data() + ordinalsOffset);
     auto *funcRvas = reinterpret_cast<const DWORD *>(fileBuf.data() + funcsOffset);
 
+    // Diagnostic: raw export address table (EAT) slots for the two SetConsoleCtrlHandler ordinals.
+    std::cout << "[eat] Base=" << exportDir->Base
+              << " NumberOfFunctions=" << exportDir->NumberOfFunctions
+              << " AddressOfFunctions=0x" << std::hex << exportDir->AddressOfFunctions << std::dec << "\n";
+    for (DWORD ord : {1332u, 1599u})
+    {
+        if (ord < exportDir->Base || ord - exportDir->Base >= exportDir->NumberOfFunctions)
+        {
+            std::cout << "[eat] ordinal " << ord << " is out of range\n";
+            continue;
+        }
+        const DWORD idx = ord - exportDir->Base;
+        const DWORD slotRva = exportDir->AddressOfFunctions + idx * 4;
+        const DWORD slotOff = RvaToFileOffset(ntGeneric, slotRva);
+        DWORD raw = 0;
+        std::memcpy(&raw, fileBuf.data() + slotOff, sizeof(raw));
+        std::cout << "[eat] ordinal " << ord << " index " << idx
+                  << std::hex << " slotRva=0x" << slotRva << " raw=0x" << raw << std::dec << "\n";
+    }
+
     for (DWORD i = 0; i < numNames; i++)
     {
         DWORD nameOffset = RvaToFileOffset(ntGeneric, nameRvas[i]);
@@ -135,6 +156,8 @@ static ExportResolveResult GetExportRva(const std::wstring &dllPath, const std::
             if (result.isForwarder)
                 std::cout << ", Forwarder: " << result.forwarderString;
             std::cout << std::endl;
+
+            return result;
         }
     }
 
