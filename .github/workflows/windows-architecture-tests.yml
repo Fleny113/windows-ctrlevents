@@ -106,20 +106,6 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $toolchain.FullName "bin")
           "LLVM_MINGW=$($toolchain.FullName)" >> $env:GITHUB_ENV
 
-      - name: Dump KERNEL32 exports and load config
-        shell: pwsh
-        run: |
-          $k = "C:\Windows\System32\KERNEL32.DLL"
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-exports $k > kernel32-exports.txt
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-load-config $k > kernel32-loadconfig.txt
-
-      - name: Upload KERNEL32 dumps
-        uses: actions/upload-artifact@v7
-        with:
-          name: kernel32-dumps
-          path: kernel32-*.txt
-          if-no-files-found: error
-
       - name: Build ARM64 host and test executables
         shell: pwsh
         run: |
@@ -128,27 +114,18 @@ jobs:
 
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main-arm64.exe /link /MACHINE:ARM64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester-arm64.exe /link /MACHINE:ARM64
-          dumpbin /headers main-arm64.exe | Select-String "ARM64"
-          dumpbin /headers tester-arm64.exe | Select-String "ARM64"
 
           & "$env:LLVM_MINGW\bin\clang++.exe" `
-            --target=x86_64-w64-mingw32 `
+            --target=x86_64-w64-mingw32 -static `
             -std=c++20 tester.cpp -o tester-amd64.exe
 
           & "$env:LLVM_MINGW\bin\clang++.exe" `
-            --target=i686-w64-mingw32 `
+            --target=i686-w64-mingw32 -static `
             -std=c++20 tester.cpp -o tester-i386.exe
 
           #& "$env:LLVM_MINGW\bin\clang++.exe" `
-          #  --target=armv7-w64-mingw32 `
+          #  --target=armv7-w64-mingw32 -static `
           #  -std=c++20 tester.cpp -o tester-arm32.exe
-
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --file-headers tester-amd64.exe |
-            Select-String "Machine"
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --file-headers tester-i386.exe |
-             Select-String "Machine"
-          #& "$env:LLVM_MINGW\bin\llvm-readobj.exe" --file-headers tester-arm32.exe |
-          #  Select-String "Machine"
 
       - name: Run ARM64 child on ARM64 host
         shell: pwsh
@@ -174,49 +151,3 @@ jobs:
         continue-on-error: true
         run: |
           & .\main-arm64.exe (Resolve-Path .\tester-amd64.exe).Path
-
-      #- name: Control run - AMD64 child on ARM64 host without injection
-      #  shell: pwsh
-      #  env:
-      #    NO_INJECT: "1"
-      #  run: |
-      #    & .\main-arm64.exe (Resolve-Path .\tester-amd64.exe).Path
-
-      - name: Build x64 address probe
-        shell: pwsh
-        run: |
-          & "$env:LLVM_MINGW\bin\clang++.exe" --target=x86_64-w64-mingw32 -std=c++20 probe.cpp -o probe-amd64.exe
-          cl /nologo /std:c++latest /EHsc /W4 probe.cpp /Fe:probe-arm64.exe /link /MACHINE:ARM64
-
-      - name: Run x64 address probe
-        shell: pwsh
-        run: |
-          echo "--- AMD"
-          & .\probe-amd64.exe
-          echo "---- ARM"
-          & .\probe-arm64.exe
-
-      #- name: Check I386 tester imports
-      #  shell: pwsh
-      #  run: |
-      #    & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-imports tester-i386.exe
-
-      - name: Inspect kernel32 hybrid exports
-        shell: pwsh
-        run: |
-          echo "---- dump bin ----"
-          dumpbin /loadconfig C:\Windows\System32\KERNEL32.DLL
-          echo "------------------ headers "
-          dumpbin /headers C:\Windows\System32\KERNEL32.DLL
-          echo "---- LLVM 2 ----"
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-load-config C:\Windows\System32\KERNEL32.DLL
-          echo "---- LLVM ----"
-          & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-exports C:\Windows\System32\KERNEL32.DLL
-
-      #- name: Control run - I386 child on ARM64 host without injection
-      #  shell: pwsh
-      #  continue-on-error: true
-      #  env:
-      #    NO_INJECT: "1"
-      #  run: |
-      #    & .\main-arm64.exe (Resolve-Path .\tester-i386.exe).Path

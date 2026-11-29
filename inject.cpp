@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstring>
 #include <vector>
-#include "rva.cpp"
 
 static std::uint8_t asmRet[] = {
     0x31, 0xC0, // xor eax,eax
