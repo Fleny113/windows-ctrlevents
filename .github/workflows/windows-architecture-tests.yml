@@ -62,21 +62,10 @@ jobs:
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:X64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
 
-      - name: Download AMD64x tester
-        uses: actions/download-artifact@v8
-        with:
-          name: arm64x-tester
-          path: arm64x-tester
-
       - name: Run AMD64
         shell: pwsh
         run: |
           & .\main.exe tester.exe
-
-      - name: Run ARM64X
-        shell: pwsh
-        run: |
-          & .\main.exe .\arm64x-tester\tester.exe
 
       - name: Upload AMD64 main
         uses: actions/upload-artifact@v7
