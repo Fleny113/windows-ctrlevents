@@ -62,10 +62,25 @@ jobs:
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:X64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
 
+          cl /nologo /c /GS- /EHs- /O1 empty-iat.cpp /Fo:empty.obj
+          link /nologo /NODEFAULTLIB /ENTRY:Entry /SUBSYSTEM:CONSOLE /OUT:empty-iat.exe empty.obj
+
       - name: Run AMD64
         shell: pwsh
         run: |
           & .\main.exe tester.exe
+
+      - name: Confirm the import table is empty
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          dumpbin /imports empty-iat.exe
+          if (dumpbin /imports empty-iat.exe | Select-String -Pattern "\.dll") { Write-Host "Unexpected imports"; exit 1 }
+
+      - name: Run IAT-less
+        shell: pwsh
+        run: |
+          & .\main.exe empty-iat.exe
 
       - name: Upload AMD64 main
         uses: actions/upload-artifact@v7
@@ -144,6 +159,9 @@ jobs:
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main-arm64.exe /link /MACHINE:ARM64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester-arm64.exe /link /MACHINE:ARM64
 
+          cl /nologo /c /GS- /EHs- /O1 empty-iat.cpp /Fo:empty.obj
+          link /nologo /NODEFAULTLIB /ENTRY:Entry /SUBSYSTEM:CONSOLE /OUT:empty-iat.exe empty.obj
+
       - name: Download AMD64 tester
         uses: actions/download-artifact@v8
         with:
@@ -181,4 +199,16 @@ jobs:
         shell: pwsh
         run: |
           & .\main-arm64.exe .\arm64x-tester\tester.exe
+
+      - name: Confirm the import table is empty
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          dumpbin /imports empty-iat.exe
+          if (dumpbin /imports empty-iat.exe | Select-String -Pattern "\.dll") { Write-Host "Unexpected imports"; exit 1 }
+
+      - name: Run IAT-less
+        shell: pwsh
+        run: |
+          & .\main-arm64.exe empty-iat.exe
 
