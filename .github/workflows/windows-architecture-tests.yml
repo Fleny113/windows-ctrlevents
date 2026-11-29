@@ -34,7 +34,7 @@ jobs:
 
       - name: Show PE machine field
         shell: pwsh
-        run: dumpbin /headers tester-arm64x.exe | Select-String -Pattern "machine"
+        run: dumpbin /headers tester.exe | Select-String -Pattern "machine"
 
       - uses: actions/upload-artifact@v7
         with:
