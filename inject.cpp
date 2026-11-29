@@ -6,6 +6,9 @@
 #include <span>
 #include <filesystem>
 #include <fstream>
+#include <cstddef>
+#include <cstring>
+#include <vector>
 #include "rva.cpp"
 
 static std::uint8_t asmRet[] = {
@@ -86,65 +89,198 @@ static void PatchArm64Address(std::uint8_t *stub, uintptr_t address)
     }
 }
 
-static std::uintptr_t GetRemoteProcAddress(const std::wstring &moduleName, const std::string &procName, const DWORD dwPID)
+static bool ReadRemote(HANDLE hProcess, std::uintptr_t address, void *buffer, std::size_t size)
+{
+    SIZE_T read = 0;
+    return ReadProcessMemory(hProcess, reinterpret_cast<LPCVOID>(address), buffer, size, &read) && read == size;
+}
+
+// Finds a module loaded in the child by name, filling in its entry (base address and path).
+static bool FindRemoteModule(const DWORD dwPID, const std::wstring &moduleName, MODULEENTRY32W &found)
 {
     HANDLE hModuleSnap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, dwPID);
     if (hModuleSnap == INVALID_HANDLE_VALUE)
     {
-        std::cout << std::format("CreateToolhelp32Snapshot (of modules) {}\n", GetLastError());
-        return 0;
+        return false;
     }
 
-    MODULEENTRY32 me32;
-    me32.dwSize = sizeof(MODULEENTRY32);
+    MODULEENTRY32W me32{};
+    me32.dwSize = sizeof(MODULEENTRY32W);
 
-    if (!Module32First(hModuleSnap, &me32))
+    bool matched = false;
+    if (Module32FirstW(hModuleSnap, &me32))
     {
-        std::cout << std::format("Module32First {}\n", GetLastError());
-        CloseHandle(hModuleSnap);
-        return 0;
+        do
+        {
+            if (_wcsicmp(me32.szModule, moduleName.c_str()) == 0)
+            {
+                found = me32;
+                matched = true;
+                break;
+            }
+        } while (Module32NextW(hModuleSnap, &me32));
     }
 
-    do
+    CloseHandle(hModuleSnap);
+    return matched;
+}
+
+// Reads an export's RVA from the child's own, already-loaded copy of the module.
+// The loader has applied the view-specific (x64 / ARM64EC / ARM64) relocations by now,
+// so this gives the address the child actually uses, without reimplementing CHPE/ARM64X.
+static bool ResolveExportFromMemory(HANDLE hProcess, std::uintptr_t moduleBase, const std::string &procName, std::uint32_t &rvaOut)
+{
+    IMAGE_DOS_HEADER dos{};
+    if (!ReadRemote(hProcess, moduleBase, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE)
     {
-        if (_wcsicmp(me32.szModule, moduleName.data()) != 0)
+        std::cout << "Child module has no valid DOS header.\n";
+        return false;
+    }
+
+    const std::uintptr_t ntAddr = moduleBase + dos.e_lfanew;
+    DWORD signature = 0;
+    IMAGE_FILE_HEADER fileHeader{};
+    if (!ReadRemote(hProcess, ntAddr, &signature, sizeof(signature)) || signature != IMAGE_NT_SIGNATURE ||
+        !ReadRemote(hProcess, ntAddr + sizeof(DWORD), &fileHeader, sizeof(fileHeader)))
+    {
+        std::cout << "Child module has no valid NT header.\n";
+        return false;
+    }
+
+    // PE32 (i386 WOW64 child) and PE32+ (x64 / ARM64 child) place DataDirectory at different offsets.
+    const std::uintptr_t optAddr = ntAddr + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
+    WORD magic = 0;
+    if (!ReadRemote(hProcess, optAddr, &magic, sizeof(magic)))
+    {
+        std::cout << "Could not read optional header magic.\n";
+        return false;
+    }
+    const std::size_t ddOffset = (magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+                                     ? offsetof(IMAGE_OPTIONAL_HEADER64, DataDirectory)
+                                     : offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory);
+
+    IMAGE_DATA_DIRECTORY exportDir{};
+    const std::uintptr_t exportDirAddr = optAddr + ddOffset + IMAGE_DIRECTORY_ENTRY_EXPORT * sizeof(IMAGE_DATA_DIRECTORY);
+    if (!ReadRemote(hProcess, exportDirAddr, &exportDir, sizeof(exportDir)) ||
+        exportDir.VirtualAddress == 0 || exportDir.Size < sizeof(IMAGE_EXPORT_DIRECTORY))
+    {
+        std::cout << "Child module has no export directory.\n";
+        return false;
+    }
+
+    // One read of the whole export directory. The export tables and name strings live inside it.
+    std::vector<std::uint8_t> block(exportDir.Size);
+    if (!ReadRemote(hProcess, moduleBase + exportDir.VirtualAddress, block.data(), block.size()))
+    {
+        std::cout << "Could not read child export directory.\n";
+        return false;
+    }
+
+    const DWORD blockRva = exportDir.VirtualAddress;
+    auto atRva = [&](DWORD rva, std::size_t size) -> const std::uint8_t *
+    {
+        if (rva < blockRva || rva - blockRva > block.size() || size > block.size() - (rva - blockRva))
+        {
+            return nullptr;
+        }
+        return block.data() + (rva - blockRva);
+    };
+
+    const auto *ed = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY *>(block.data());
+    if (ed->NumberOfNames == 0)
+    {
+        std::cout << "Child module exports no names.\n";
+        return false;
+    }
+
+    const auto *nameRvas = reinterpret_cast<const DWORD *>(atRva(ed->AddressOfNames, ed->NumberOfNames * sizeof(DWORD)));
+    const auto *nameOrdinals = reinterpret_cast<const WORD *>(atRva(ed->AddressOfNameOrdinals, ed->NumberOfNames * sizeof(WORD)));
+    const auto *functionRvas = reinterpret_cast<const DWORD *>(atRva(ed->AddressOfFunctions, ed->NumberOfFunctions * sizeof(DWORD)));
+    if (!nameRvas || !nameOrdinals || !functionRvas)
+    {
+        std::cout << "Child export tables point outside the export directory.\n";
+        return false;
+    }
+
+    for (DWORD i = 0; i < ed->NumberOfNames; i++)
+    {
+        const std::size_t nameOffset = nameRvas[i] - blockRva;
+        const char *name = reinterpret_cast<const char *>(atRva(nameRvas[i], 1));
+        if (!name)
         {
             continue;
         }
 
-        std::wcout << std::format(L"Found {} in child process:\n", me32.szModule);
-        std::wcout << std::format(L" - file path    = {}\n", me32.szExePath);
-        std::cout << std::format(" - base address = 0x{:08X}\n", reinterpret_cast<std::uintptr_t>(me32.modBaseAddr));
-
-        ExportResolveResult result;
-        try
+        // Make sure the name is NUL-terminated inside the block before comparing.
+        const std::size_t avail = block.size() - nameOffset;
+        const void *nul = memchr(name, 0, avail);
+        if (!nul)
         {
-            result = GetExportRva(me32.szExePath, procName);
+            continue;
         }
-        catch (const std::exception &e)
+        const std::size_t len = static_cast<const char *>(nul) - name;
+        if (procName.size() != len || memcmp(name, procName.data(), len) != 0)
         {
-            std::cout << std::format("Export lookup failed: {}\n", e.what());
-            CloseHandle(hModuleSnap);
+            continue;
+        }
+
+        const WORD index = nameOrdinals[i];
+        if (index >= ed->NumberOfFunctions)
+        {
+            std::cout << "Name ordinal out of range.\n";
+            return false;
+        }
+
+        const DWORD functionRva = functionRvas[index];
+        if (functionRva >= blockRva && functionRva - blockRva < block.size())
+        {
+            std::cout << "Export is a forwarder, which is not handled.\n";
+            return false;
+        }
+
+        std::cout << std::format(" - ordinal      = {}\n", index + ed->Base);
+        std::cout << std::format(" - eat slot raw = 0x{:08X} (read from child memory)\n", functionRva);
+        rvaOut = functionRva;
+        return true;
+    }
+
+    std::cout << std::format("{} not found in child module's export names.\n", procName);
+    return false;
+}
+
+static std::uintptr_t GetRemoteProcAddress(HANDLE hProcess, const std::wstring &moduleName, const std::string &procName, const DWORD dwPID)
+{
+    // The module may not be visible in the snapshot the instant the child starts, so retry briefly.
+    MODULEENTRY32W me32{};
+    const ULONGLONG deadline = GetTickCount64() + 2000;
+    while (!FindRemoteModule(dwPID, moduleName, me32))
+    {
+        if (GetTickCount64() >= deadline)
+        {
+            std::wcout << std::format(L"{} is not loaded in child process.\n", moduleName);
             return 0;
         }
+        Sleep(10);
+    }
 
-        std::cout << std::format("Found {} in child process:\n", procName);
-        std::cout << std::format(" - rva          = 0x{:08X}\n", result.rva);
-        std::cout << std::format(" - isForwarder  = {}\n", result.isForwarder);
-        if (result.isForwarder)
-        {
-            std::cout << std::format(" - fwdString    = {}\n", result.forwarderString);
-        }
+    const auto moduleBase = reinterpret_cast<std::uintptr_t>(me32.modBaseAddr);
+    std::wcout << std::format(L"Found {} in child process:\n", me32.szModule);
+    std::wcout << std::format(L" - file path    = {}\n", me32.szExePath);
+    std::cout << std::format(" - base address = 0x{:08X}\n", moduleBase);
 
-        std::uintptr_t addr = reinterpret_cast<std::uintptr_t>(me32.modBaseAddr) + result.rva;
-        std::cout << std::format(" - Result addr  = 0x{:08X}\n", addr);
+    std::uint32_t rva = 0;
+    if (!ResolveExportFromMemory(hProcess, moduleBase, procName, rva))
+    {
+        std::cout << std::format("Export lookup failed for {}.\n", procName);
+        return 0;
+    }
 
-        CloseHandle(hModuleSnap);
-        return addr;
-    } while (Module32Next(hModuleSnap, &me32));
+    std::cout << std::format("Found {} in child process:\n", procName);
+    std::cout << std::format(" - rva          = 0x{:08X}\n", rva);
 
-    CloseHandle(hModuleSnap);
-    return 0;
+    const std::uintptr_t addr = moduleBase + rva;
+    std::cout << std::format(" - Result addr  = 0x{:08X}\n", addr);
+    return addr;
 }
 
 static USHORT GetExecutableMachine(const std::wstring &path)
@@ -291,7 +427,7 @@ static bool EnableCtrlCInChild(HANDLE hProcess, DWORD dwPID, const std::wstring 
     }
 
     std::cout << std::format("Successfully created empty thread to load dlls.\n");
-    uintptr_t addr = GetRemoteProcAddress(L"kernel32.dll", "SetConsoleCtrlHandler", dwPID);
+    uintptr_t addr = GetRemoteProcAddress(hProcess, L"kernel32.dll", "SetConsoleCtrlHandler", dwPID);
 
     if (addr == 0)
     {
