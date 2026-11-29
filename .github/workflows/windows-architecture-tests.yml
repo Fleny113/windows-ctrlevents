@@ -151,3 +151,10 @@ jobs:
         continue-on-error: true
         run: |
           & .\main-arm64.exe (Resolve-Path .\tester-amd64.exe).Path
+
+      - name: do a quick test
+        shell: pwsh
+        run: |
+          ls C:\Windows
+          echo ----
+          ls C:\Windows\SysArm32
