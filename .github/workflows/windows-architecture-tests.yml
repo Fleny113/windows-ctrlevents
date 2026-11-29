@@ -4,6 +4,44 @@ on:
   push:
 
 jobs:
+  build-arm64x:
+    name: ARM64X build and test
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up MSVC cross-compile (x64 host -> ARM64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64_arm64
+
+      - name: Compile ARM64EC object
+        shell: pwsh
+        run: cl /nologo /c /EHsc /MT /O2 /arm64EC tester.cpp /Fo:tester_ec.obj
+
+      - name: Compile ARM64 (native) object
+        shell: pwsh
+        run: cl /nologo /c /EHsc /MT /O2 tester.cpp /Fo:tester_arm64.obj
+
+      - name: Link ARM64X executable
+        shell: pwsh
+        run: |
+          "EXPORTS" | Set-Content -Encoding ascii native.def
+          link /nologo /MACHINE:ARM64X /SUBSYSTEM:CONSOLE /ENTRY:mainCRTStartup `
+            /defArm64Native:native.def /OUT:tester-arm64x.exe tester_ec.obj tester_arm64.obj
+
+      - name: Show PE machine field
+        shell: pwsh
+        run: dumpbin /headers tester-arm64x.exe | Select-String -Pattern "machine"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tester-arm64x
+          path: tester-arm64x.exe
+          if-no-files-found: error
+
   amd64:
     name: AMD64 build and test
     runs-on: windows-latest
