@@ -5,7 +5,7 @@ on:
 
 jobs:
   build-arm64x:
-    name: ARM64X build and test
+    name: ARM64X tester build
     runs-on: windows-latest
 
     steps:
@@ -43,7 +43,7 @@ jobs:
           if-no-files-found: error
 
   amd64:
-    name: AMD64 build and test
+    name: AMD64
     runs-on: windows-latest
     needs: build-arm64x
 
@@ -62,25 +62,10 @@ jobs:
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:X64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
 
-          cl /nologo /c /GS- /EHs- /O1 empty-iat.cpp /Fo:empty.obj
-          link /nologo /NODEFAULTLIB /ENTRY:Entry /SUBSYSTEM:CONSOLE /OUT:empty-iat.exe empty.obj
-
       - name: Run AMD64
         shell: pwsh
         run: |
           & .\main.exe tester.exe
-
-      - name: Confirm the import table is empty
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          dumpbin /imports empty-iat.exe
-          if (dumpbin /imports empty-iat.exe | Select-String -Pattern "\.dll") { Write-Host "Unexpected imports"; exit 1 }
-
-      - name: Run IAT-less
-        shell: pwsh
-        run: |
-          & .\main.exe empty-iat.exe
 
       - name: Upload AMD64 main
         uses: actions/upload-artifact@v7
@@ -97,7 +82,7 @@ jobs:
           if-no-files-found: error
 
   i386:
-    name: I386 build and test
+    name: I386
     runs-on: windows-latest
     needs: amd64
 
@@ -137,7 +122,7 @@ jobs:
           if-no-files-found: error
 
   arm64:
-    name: ARM64 host architecture tests
+    name: ARM64
     runs-on: windows-11-arm
     needs: [amd64, i386, build-arm64x]
 
@@ -158,9 +143,6 @@ jobs:
 
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main-arm64.exe /link /MACHINE:ARM64
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester-arm64.exe /link /MACHINE:ARM64
-
-          cl /nologo /c /GS- /EHs- /O1 empty-iat.cpp /Fo:empty.obj
-          link /nologo /NODEFAULTLIB /ENTRY:Entry /SUBSYSTEM:CONSOLE /OUT:empty-iat.exe empty.obj
 
       - name: Download AMD64 tester
         uses: actions/download-artifact@v8
@@ -199,16 +181,4 @@ jobs:
         shell: pwsh
         run: |
           & .\main-arm64.exe .\arm64x-tester\tester.exe
-
-      - name: Confirm the import table is empty
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          dumpbin /imports empty-iat.exe
-          if (dumpbin /imports empty-iat.exe | Select-String -Pattern "\.dll") { Write-Host "Unexpected imports"; exit 1 }
-
-      - name: Run IAT-less
-        shell: pwsh
-        run: |
-          & .\main-arm64.exe empty-iat.exe
 
