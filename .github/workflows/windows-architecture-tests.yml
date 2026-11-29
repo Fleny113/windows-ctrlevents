@@ -206,6 +206,8 @@ jobs:
         run: |
           echo "---- dump bin ----"
           dumpbin /loadconfig C:\Windows\System32\KERNEL32.DLL
+          echo "------------------ headers "
+          dumpbin /headers C:\Windows\System32\KERNEL32.DLL
           echo "---- LLVM 2 ----"
           & "$env:LLVM_MINGW\bin\llvm-readobj.exe" --coff-load-config C:\Windows\System32\KERNEL32.DLL
           echo "---- LLVM ----"
