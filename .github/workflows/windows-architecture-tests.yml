@@ -45,7 +45,6 @@ jobs:
   amd64:
     name: AMD64
     runs-on: windows-latest
-    needs: build-arm64x
 
     steps:
       - name: Check out repository
