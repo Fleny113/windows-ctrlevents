@@ -7,7 +7,7 @@ on:
       - 'NativeMethods.txt'
       - 'tester.cpp'
       - '.github/workflows/build-testers.yml'
-      - '.github/workflows/cpp-injector.yml'
+      - '.github/workflows/cs-injector.yml'
 
 jobs:
   build-testers:
