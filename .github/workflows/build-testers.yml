@@ -12,7 +12,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up MSVC cross-compile
+      - name: Set up MSVC
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: amd64_arm64
@@ -46,7 +46,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up MSVC cross-compile
+      - name: Set up MSVC
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
@@ -70,7 +70,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up MSVC cross-compile
+      - name: Set up MSVC
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x86
@@ -88,13 +88,13 @@ jobs:
 
   build-arm64-tester:
     name: Build ARM64 tester
-    runs-on: windows-latest
+    runs-on: windows-11-arm
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up MSVC cross-compile
+      - name: Set up MSVC
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: arm64
