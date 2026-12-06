@@ -119,7 +119,7 @@ static bool EnableCtrlCHandling(Process process)
     }
 
     var processMachineType = info.ProcessMachine;
-    Console.WriteLine($"Process machine type: 0x{processMachineType:X04}");
+    Console.WriteLine($"Process machine type: 0x{processMachineType:X4}");
 
     Span<byte> returnStub = processMachineType switch
     {
