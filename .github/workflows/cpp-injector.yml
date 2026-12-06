@@ -2,6 +2,10 @@ name: C++ injector
 
 on:
   push:
+    paths:
+      - '**.cpp'
+      - '.github/workflows/build-testers.yml'
+      - '.github/workflows/cpp-injector.yml'
 
 jobs:
   build-testers:
