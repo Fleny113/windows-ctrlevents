@@ -25,6 +25,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: amd64-tester
+          path: amd64-tester
+
+      - name: Download I386 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: i386-tester
+          path: i386-tester
 
       - name: Build AMD64 executables
         shell: pwsh
@@ -36,38 +43,10 @@ jobs:
         run: |
           & .\main.exe amd64-tester\tester.exe
 
-      - name: Upload AMD64 main
-        uses: actions/upload-artifact@v7
-        with:
-          name: amd64-main
-          path: main.exe
-          if-no-files-found: error
-
-  i386:
-    name: I386
-    runs-on: windows-latest
-    needs: build-testers
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Download AMD64 main
-        uses: actions/download-artifact@v8
-        with:
-          name: amd64-main
-          path: amd64-main
-
-      - name: Download I386 tester
-        uses: actions/download-artifact@v8
-        with:
-          name: i386-tester
-          path: i386-tester
-
-      - name: Run I386 (ARM64 main)
+      - name: Run I386
         shell: pwsh
         run: |
-          & .\amd64-main\main.exe i386-tester\tester.exe
+          & .\main.exe i386-tester\tester.exe
 
   arm64:
     name: ARM64
