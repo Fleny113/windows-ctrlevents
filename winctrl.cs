@@ -319,6 +319,10 @@ static unsafe bool RunCodeInRemoteThread(SafeHandle handle, void* stubAllocation
 
     if (!PInvoke.WriteProcessMemory(handle, stubAllocation, code, out var bytesWritten) || bytesWritten != (uint)code.Length)
         return false;
+    
+    // Span over the child's allocation, used only for its address and length
+    if (!PInvoke.FlushInstructionCache(handle, new Span<byte>(stubAllocation, code.Length)))
+        return false;
 
     using var threadHandle = PInvoke.CreateRemoteThread(handle, null, 0, (StartRoutineDeletegatePointer)stubAllocation, null, 0, out _);
     if (threadHandle.IsInvalid)
