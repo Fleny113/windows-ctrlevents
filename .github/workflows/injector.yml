@@ -1,18 +1,15 @@
-name: C++ injector
+name: Injector
 
 on:
   push:
-    paths:
-      - '**.cpp'
-      - '.github/workflows/build-testers.yml'
-      - '.github/workflows/cpp-injector.yml'
 
 jobs:
   build-testers:
+    name: Build testers
     uses: ./.github/workflows/build-testers.yml
 
-  amd64:
-    name: AMD64
+  amd64-cpp:
+    name: AMD64 C++
     runs-on: windows-latest
     needs: build-testers
 
@@ -52,8 +49,8 @@ jobs:
         run: |
           & .\main.exe i386-tester\tester.exe
 
-  arm64:
-    name: ARM64
+  arm64-cpp:
+    name: ARM64 C++
     runs-on: windows-11-arm
     needs: build-testers
 
@@ -115,3 +112,96 @@ jobs:
         run: |
           & .\main.exe .\arm64x-tester\tester.exe
 
+  amd64-cs:
+    name: AMD64 C#
+    runs-on: windows-latest
+    needs: build-testers
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.x
+
+      - name: Download AMD64 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: amd64-tester
+          path: amd64-tester
+
+      - name: Download I386 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: i386-tester
+          path: i386-tester
+
+      - name: Run AMD64
+        shell: pwsh
+        run: |
+          dotnet run winctrl.cs amd64-tester\tester.exe
+
+      - name: Run I386
+        shell: pwsh
+        run: |
+          dotnet run winctrl.cs i386-tester\tester.exe
+
+  arm64-cs:
+    name: ARM64 C#
+    runs-on: windows-11-arm
+    needs: build-testers
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.x
+
+      - name: Download AMD64 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: amd64-tester
+          path: amd64-tester
+
+      - name: Download I386 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: i386-tester
+          path: i386-tester
+
+      - name: Download ARM64 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: arm64-tester
+          path: arm64-tester
+
+      - name: Download ARM64x tester
+        uses: actions/download-artifact@v8
+        with:
+          name: arm64x-tester
+          path: arm64x-tester
+
+      - name: Run ARM64
+        shell: pwsh
+        run: |
+          dotnet run winctrl.cs .\arm64-tester\tester.exe
+
+      - name: Run I386 (ARM64 host)
+        shell: pwsh
+        run: |
+          dotnet run winctrl.cs .\i386-tester\tester.exe
+
+      - name: Run AMD64 (ARM64 host)
+        shell: pwsh
+        run: |
+          dotnet run winctrl.cs .\amd64-tester\tester.exe
+
+      - name: Run ARM64X (ARM64 host)
+        shell: pwsh
+        run: |
+          dotnet run winctrl.cs .\arm64x-tester\tester.exe
