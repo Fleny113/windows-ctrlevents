@@ -313,7 +313,7 @@ static bool ReadRemote<T>(SafeProcessHandle handle, nuint address, out T value) 
 static unsafe bool ReadRemoteRaw(SafeProcessHandle handle, nuint address, Span<byte> buffer) => PInvoke.ReadProcessMemory(handle, (void*)address, buffer, out var bytesRead) && bytesRead == (nuint)buffer.Length;
 
 [SupportedOSPlatform("Windows5.1.2600")]
-static unsafe bool RunCodeInRemoteThread(SafeHandle handle, void* stubAllocation, Span<byte> code, [NotNullWhen(true)] out uint? exitCode)
+static unsafe bool RunCodeInRemoteThread(SafeProcessHandle handle, void* stubAllocation, Span<byte> code, [NotNullWhen(true)] out uint? exitCode)
 {
     exitCode = null;
 
@@ -330,7 +330,9 @@ static unsafe bool RunCodeInRemoteThread(SafeHandle handle, void* stubAllocation
 
     if (PInvoke.WaitForSingleObject(threadHandle, 1000) != WAIT_EVENT.WAIT_OBJECT_0)
     {
-        PInvoke.TerminateThread(threadHandle, 0xFFFFFFFF);
+        // If the thread doesn't exit in a reasonable time, kill it. This is a last resort, and should never happen if the stub is correct.
+        // This is to prevent infinite hangs, and because if the code is running for longer than a second then something is very wrong.
+        handle.Kill();
         return false;
     }
 

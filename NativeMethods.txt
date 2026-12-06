@@ -11,7 +11,6 @@ FlushInstructionCache
 
 // Remote thread
 CreateRemoteThread
-TerminateThread
 GetExitCodeThread
 
 // Wait
