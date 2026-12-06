@@ -15,7 +15,6 @@ using Windows.Win32.System.Memory;
 using Windows.Win32.System.SystemInformation;
 using Windows.Win32.System.SystemServices;
 using Windows.Win32.System.Threading;
-using PInvoke = Windows.Win32.PInvoke;
 
 if (!OperatingSystem.IsWindows())
 {
@@ -254,22 +253,18 @@ static unsafe bool ResolveExportFromProcessMemory(Process process, nuint moduleB
 
     for (int i = 0; i < ed.NumberOfNames; i++)
     {
-        if (!TrySliceRva(block, blockRva, nameRvas[i], 1, out var nameTail))
-        {
+        uint nameRva = nameRvas[i];
+        if (nameRva < blockRva || nameRva - blockRva >= (uint)block.Length)
             continue;
-        }
 
-        // Make sure the name is NUL-terminated inside the block before comparing.
+        ReadOnlySpan<byte> nameTail = block.AsSpan((int)(nameRva - blockRva));
+
         int nulIndex = nameTail.IndexOf((byte)0);
         if (nulIndex < 0)
-        {
             continue;
-        }
 
         if (!nameTail[..nulIndex].SequenceEqual(targetName))
-        {
             continue;
-        }
 
         ushort index = nameOrdinals[i];
         if (index >= ed.NumberOfFunctions)
@@ -277,9 +272,7 @@ static unsafe bool ResolveExportFromProcessMemory(Process process, nuint moduleB
 
         uint functionRva = functionRvas[index];
         if (functionRva >= blockRva && functionRva - blockRva < (uint)block.Length)
-        {
             return false;
-        }
 
         rva = functionRva;
         return true;
