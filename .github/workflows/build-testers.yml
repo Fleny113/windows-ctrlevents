@@ -41,6 +41,7 @@ jobs:
       - name: Build AMD64 executables
         shell: pwsh
         run: |
+          ls
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
 
       - uses: actions/upload-artifact@v7

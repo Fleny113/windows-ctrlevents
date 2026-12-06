@@ -86,9 +86,6 @@ jobs:
       - name: Build ARM64 host and test executables
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-
           cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:ARM64
 
       - name: Download AMD64 tester
