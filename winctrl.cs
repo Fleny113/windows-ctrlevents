@@ -27,10 +27,10 @@ var utf8EncodingWithoutBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: f
 var psi = new ProcessStartInfo
 {
     FileName = args[0],
-    StartDetached = true,
+    // StartDetached = true,
     StartSuspended = true,
     CreateNewProcessGroup = true,
-    CreateNoWindow = true,
+    // CreateNoWindow = true,
     RedirectStandardOutput = true,
     RedirectStandardError = true,
     RedirectStandardInput = true,
@@ -61,7 +61,7 @@ process.BeginOutputReadLine();
 
 process.Exited += (sender, e) =>
 {
-    Console.WriteLine($"Process exited with code: {process.ExitCode:X}");
+    Console.WriteLine($"Process exited with code: 0x{process.ExitCode:X}");
 };
 process.OutputDataReceived += (sender, e) =>
 {
@@ -102,7 +102,7 @@ if (!PInvoke.GenerateConsoleCtrlEvent(PInvoke.CTRL_C_EVENT, (uint)process.Id))
 }
 
 var exit = process.SafeHandle.WaitForExitOrKillOnTimeout(TimeSpan.FromSeconds(3));
-Console.WriteLine($"Process exited with code: {exit.ExitCode:X} (Canceled: {exit.Canceled})");
+Console.WriteLine($"Process exited with code: 0x{exit.ExitCode:X} (Canceled: {exit.Canceled})");
 
 return exit.Canceled || exit.ExitCode != NTSTATUS.STATUS_CONTROL_C_EXIT ? -1 : 0;
 
@@ -119,7 +119,7 @@ static bool EnableCtrlCHandling(Process process)
     }
 
     var processMachineType = info.ProcessMachine;
-    Console.WriteLine($"Process machine type: {processMachineType:X}");
+    Console.WriteLine($"Process machine type: 0x{processMachineType:04X}");
 
     Span<byte> returnStub = processMachineType switch
     {
@@ -134,6 +134,7 @@ static bool EnableCtrlCHandling(Process process)
         Console.WriteLine($"Failed to run code in remote thread: {Marshal.GetLastWin32Error()}");
         return false;
     }
+    Console.WriteLine($"Successfully run the empty thread (exit code: 0x{exitCode:08X})");
 
     if (!GetRemoteProcedureAddress(process, "kernel32.dll", "SetConsoleCtrlHandler", out var procedureAddress))
     {
@@ -154,12 +155,15 @@ static bool EnableCtrlCHandling(Process process)
         patchedStub = stub.Patch(procedureAddress.Value.ToPointer());
     }
 
+    Console.WriteLine($"Patched stub: {BitConverter.ToString(patchedStub.ToArray())}");
+
     // SetConsoleCtrlHandler returns a BOOL, so success is exactly 1.
     if (!RunCodeInRemoteThread(process, patchedStub, out exitCode) || exitCode != 1)
     {
         Console.WriteLine($"Failed to run code in remote thread: {Marshal.GetLastWin32Error()}");
         return false;
     }
+    Console.WriteLine($"Successfully run Ctrl-C thread (exit code: 0x{exitCode:08X})");
 
     return true;
 }
@@ -184,7 +188,7 @@ static bool GetRemoteProcedureAddress(Process process, string moduleName, string
         moduleBase = new UIntPtr(moduleEntry.Value.modBaseAddr);
     }
 
-    Console.WriteLine($"Found module {moduleName} at address 0x{moduleBase.ToUInt64():X} from {moduleEntry.Value.szModule.ToString()} after {Stopwatch.GetElapsedTime(start).TotalSeconds:F2}s");
+    Console.WriteLine($"Found module {moduleName} at address 0x{moduleBase.ToUInt64():X} from {moduleEntry.Value.szModule} after {Stopwatch.GetElapsedTime(start).TotalSeconds:F2}s");
 
     if (!ResolveExportFromProcessMemory(process, moduleBase, procedureName, out var rva))
     {
