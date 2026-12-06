@@ -4,8 +4,8 @@ on:
   workflow_call:
 
 jobs:
-  build-testers:
-    name: testers build
+  build-arm64x-tester:
+    name: Build ARM64X tester
     runs-on: windows-latest
 
     steps:
@@ -38,10 +38,22 @@ jobs:
           path: tester.exe
           if-no-files-found: error
 
-      - name: Build AMD64 executables
+  build-amd64-tester:
+    name: Build AMD64 tester
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up MSVC cross-compile
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
+
+      - name: Build AMD64 executable
         shell: pwsh
         run: |
-          ls
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
 
       - uses: actions/upload-artifact@v7
@@ -50,7 +62,20 @@ jobs:
           path: tester.exe
           if-no-files-found: error
 
-      - name: Build I386 executables
+  build-i386-tester:
+    name: Build I386 tester
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up MSVC cross-compile
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x86
+
+      - name: Build I386 executable
         shell: pwsh
         run: |
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X86
@@ -61,7 +86,20 @@ jobs:
           path: tester.exe
           if-no-files-found: error
 
-      - name: Build ARM64 executables
+  build-arm64-tester:
+    name: Build ARM64 tester
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up MSVC cross-compile
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: arm64
+
+      - name: Build ARM64 executable
         shell: pwsh
         run: |
           cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:ARM64
