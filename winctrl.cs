@@ -20,6 +20,8 @@ using Windows.Win32.System.SystemInformation;
 using Windows.Win32.System.SystemServices;
 using Windows.Win32.System.Threading;
 
+using StartRoutineDeletegatePointer = delegate* unmanaged[Stdcall]<void*, uint>;
+
 if (!OperatingSystem.IsWindowsVersionAtLeast(8))
 {
     Console.Error.WriteLine("This program is only supported on Windows Version 8+.");
@@ -318,7 +320,7 @@ static unsafe bool RunCodeInRemoteThread(SafeHandle handle, void* stubAllocation
     if (!PInvoke.WriteProcessMemory(handle, stubAllocation, code, out var bytesWritten) || bytesWritten != (uint)code.Length)
         return false;
 
-    using var threadHandle = PInvoke.CreateRemoteThread(handle, null, 0, (delegate* unmanaged[Stdcall]<void*, uint>)stubAllocation, null, 0, out _);
+    using var threadHandle = PInvoke.CreateRemoteThread(handle, null, 0, (StartRoutineDeletegatePointer)stubAllocation, null, 0, out _);
     if (threadHandle.IsInvalid)
         return false;
 
