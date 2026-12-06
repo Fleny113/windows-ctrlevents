@@ -1,0 +1,137 @@
+name: C++ injector
+
+on:
+  push:
+
+jobs:
+  build-testers:
+    uses: ./.github/workflows/build-testers.yml
+
+  amd64:
+    name: AMD64
+    runs-on: windows-latest
+    needs: build-testers
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up AMD64 MSVC environment
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
+
+      - name: Download AMD64 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: amd64-tester
+
+      - name: Build AMD64 executables
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:X64
+
+      - name: Run AMD64
+        shell: pwsh
+        run: |
+          & .\main.exe amd64-tester\tester.exe
+
+      - name: Upload AMD64 main
+        uses: actions/upload-artifact@v7
+        with:
+          name: amd64-main
+          path: main.exe
+          if-no-files-found: error
+
+  i386:
+    name: I386
+    runs-on: windows-latest
+    needs: build-testers
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Download AMD64 main
+        uses: actions/download-artifact@v8
+        with:
+          name: amd64-main
+          path: amd64-main
+
+      - name: Download I386 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: i386-tester
+          path: i386-tester
+
+      - name: Run I386 (ARM64 main)
+        shell: pwsh
+        run: |
+          & .\amd64-main\main.exe i386-tester\tester.exe
+
+  arm64:
+    name: ARM64
+    runs-on: windows-11-arm
+    needs: build-testers
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up ARM64 MSVC environment
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: arm64
+
+      - name: Build ARM64 host and test executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          cl /nologo /std:c++latest /EHsc /W4 main.cpp /Fe:main.exe /link /MACHINE:ARM64
+
+      - name: Download AMD64 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: amd64-tester
+          path: amd64-tester
+
+      - name: Download I386 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: i386-tester
+          path: i386-tester
+
+      - name: Download ARM64 tester
+        uses: actions/download-artifact@v8
+        with:
+          name: arm64-tester
+          path: arm64-tester
+
+      - name: Download ARM64x tester
+        uses: actions/download-artifact@v8
+        with:
+          name: arm64x-tester
+          path: arm64x-tester
+
+      - name: Run ARM64
+        shell: pwsh
+        run: |
+          & .\main.exe .\arm64-tester\tester.exe
+
+      - name: Run I386 (ARM64 host)
+        shell: pwsh
+        run: |
+          & .\main.exe .\i386-tester\tester.exe
+
+      - name: Run AMD64 (ARM64 host)
+        shell: pwsh
+        run: |
+          & .\main.exe .\amd64-tester\tester.exe
+
+      - name: Run ARM64X (ARM64 host)
+        shell: pwsh
+        run: |
+          & .\main.exe .\arm64x-tester\tester.exe
+

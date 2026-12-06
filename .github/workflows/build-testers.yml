@@ -1,0 +1,72 @@
+name: Build testers
+
+on:
+  workflow_call:
+
+jobs:
+  build-testers:
+    name: testers build
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up MSVC cross-compile
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: amd64_arm64
+
+      - name: Compile ARM64EC object
+        shell: pwsh
+        run: cl /nologo /c /EHsc /MT /O2 /arm64EC tester.cpp /Fo:tester_ec.obj
+
+      - name: Compile ARM64 (native) object
+        shell: pwsh
+        run: cl /nologo /c /EHsc /MT /O2 tester.cpp /Fo:tester_arm64.obj
+
+      - name: Link ARM64X executable
+        shell: pwsh
+        run: |
+          "EXPORTS" | Set-Content -Encoding ascii native.def
+          link /nologo /MACHINE:ARM64X /SUBSYSTEM:CONSOLE /ENTRY:mainCRTStartup `
+            /defArm64Native:native.def /OUT:tester.exe tester_ec.obj tester_arm64.obj
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arm64x-tester
+          path: tester.exe
+          if-no-files-found: error
+
+      - name: Build AMD64 executables
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: amd64-tester
+          path: tester.exe
+          if-no-files-found: error
+
+      - name: Build I386 executables
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:X86
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: i386-tester
+          path: tester.exe
+          if-no-files-found: error
+
+      - name: Build ARM64 executables
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++latest /EHsc /W4 tester.cpp /Fe:tester.exe /link /MACHINE:ARM64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arm64-tester
+          path: tester.exe
+          if-no-files-found: error
