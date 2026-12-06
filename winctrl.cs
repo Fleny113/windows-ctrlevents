@@ -119,7 +119,7 @@ static bool EnableCtrlCHandling(Process process)
     }
 
     var processMachineType = info.ProcessMachine;
-    Console.WriteLine($"Process machine type: 0x{processMachineType:04X}");
+    Console.WriteLine($"Process machine type: 0x{processMachineType:X04}");
 
     Span<byte> returnStub = processMachineType switch
     {
@@ -134,7 +134,7 @@ static bool EnableCtrlCHandling(Process process)
         Console.WriteLine($"Failed to run code in remote thread: {Marshal.GetLastWin32Error()}");
         return false;
     }
-    Console.WriteLine($"Successfully run the empty thread (exit code: 0x{exitCode:08X})");
+    Console.WriteLine($"Successfully run the empty thread (exit code: 0x{exitCode:X08})");
 
     if (!GetRemoteProcedureAddress(process, "kernel32.dll", "SetConsoleCtrlHandler", out var procedureAddress))
     {
@@ -163,7 +163,7 @@ static bool EnableCtrlCHandling(Process process)
         Console.WriteLine($"Failed to run code in remote thread: {Marshal.GetLastWin32Error()}");
         return false;
     }
-    Console.WriteLine($"Successfully run Ctrl-C thread (exit code: 0x{exitCode:08X})");
+    Console.WriteLine($"Successfully run Ctrl-C thread (exit code: 0x{exitCode:X08})");
 
     return true;
 }
