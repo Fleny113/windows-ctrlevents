@@ -422,7 +422,7 @@ static class Stubs
         0xC0, 0x03, 0x5F, 0xD6  // ret
     ];
 
-    public static readonly PatchableStub x64Stub = new([
+    public static readonly PatchableStub x64Stub = new PatchableStubX86([
         0x48, 0x83, 0xEC, 0x28,             // sub rsp,0x28 (shadow space)
         0x31, 0xC9,                         // xor ecx,ecx (NULL)
         0x31, 0xD2,                         // xor edx,edx (FALSE)
@@ -430,15 +430,15 @@ static class Stubs
         0xFF, 0xD0,                         // call rax
         0x48, 0x83, 0xC4, 0x28,             // add rsp,0x28
         0xC3                                // ret
-    ], Offset: 10, Size: 8);
+    ], offset: 10, size: 8);
 
-    public static readonly PatchableStub x86Stub = new([
+    public static readonly PatchableStub x86Stub = new PatchableStubX86([
         0x6A, 0x00,       // push 0 (FALSE)
         0x6A, 0x00,       // push 0 (NULL)
         0xB8, 0, 0, 0, 0, // mov eax, imm32 (pached)
         0xFF, 0xD0,       // call eax
         0xC3              // ret
-    ], Offset: 5, Size: 4);
+    ], offset: 5, size: 4);
 
     public static readonly PatchableStub arm64Stub = new PatchableStubArm64([
         0xFD, 0x7B, 0xBF, 0xA9, // stp x29,x30,[sp,#-16]!
@@ -454,41 +454,42 @@ static class Stubs
     ], offset: 12);
 }
 
-record PatchableStub(byte[] Stub, int Offset, int Size)
+closed class PatchableStub
 {
-    public virtual unsafe Span<byte> Patch(void* address)
-    {
-        Span<byte> patchedStub = new byte[Stub.Length];
+    public abstract unsafe Span<byte> Patch(void* address);
+}
 
-        Stub.AsSpan().CopyTo(patchedStub);
-        new Span<byte>(&address, Size).CopyTo(patchedStub.Slice(Offset, Size));
+sealed class PatchableStubX86(byte[] stub, int offset, int size) : PatchableStub
+{
+    public override unsafe Span<byte> Patch(void* address)
+    {
+        Span<byte> patchedStub = new byte[stub.Length];
+
+        stub.AsSpan().CopyTo(patchedStub);
+        new Span<byte>(&address, size).CopyTo(patchedStub.Slice(offset, size));
 
         return patchedStub;
     }
 }
 
-sealed record PatchableStubArm64 : PatchableStub
+sealed class PatchableStubArm64(byte[] stub, int offset) : PatchableStub
 {
-    public PatchableStubArm64(byte[] stub, int offset) : base(stub, offset, -1)
-    {
-    }
-
     public override unsafe Span<byte> Patch(void* address)
     {
-        Span<byte> patchedStub = new byte[Stub.Length];
+        Span<byte> patchedStub = new byte[stub.Length];
 
-        Stub.AsSpan().CopyTo(patchedStub);
+        stub.AsSpan().CopyTo(patchedStub);
 
         for (int i = 0; i < 4; i++)
         {
-            int offset = Offset + i * 4;
-            uint instruction = BinaryPrimitives.ReadUInt32LittleEndian(patchedStub[offset..]);
+            int istructionOffset = offset + i * 4;
+            uint instruction = BinaryPrimitives.ReadUInt32LittleEndian(patchedStub[istructionOffset..]);
 
             instruction &= ~(0xFFFFu << 5);
             uint imm16 = (uint)(((ulong)address >> (i * 16)) & 0xFFFFu);
             instruction |= imm16 << 5;
 
-            BinaryPrimitives.WriteUInt32LittleEndian(patchedStub[offset..], instruction);
+            BinaryPrimitives.WriteUInt32LittleEndian(patchedStub[istructionOffset..], instruction);
         }
 
         return patchedStub;
