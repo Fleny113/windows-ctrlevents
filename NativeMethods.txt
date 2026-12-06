@@ -1,24 +1,28 @@
+// Process module enumeration
 CreateToolhelp32Snapshot
 Module32FirstW
 Module32NextW
-MODULEENTRY32W
 
+// Remote thread code
 VirtualAllocEx
 VirtualFreeEx
 WriteProcessMemory
 
+// Remote thread
 CreateRemoteThread
-FARPROC
 TerminateThread
 GetExitCodeThread
 
+// Wait
 WaitForSingleObject
 WAIT_EVENT
 
+// GenerateConsoleCtrlEvent
 GenerateConsoleCtrlEvent
 CTRL_C_EVENT
 CTRL_BREAK_EVENT
 
+// RVA
 ReadProcessMemory
 IMAGE_DOS_HEADER
 IMAGE_DOS_SIGNATURE
@@ -31,7 +35,9 @@ IMAGE_DATA_DIRECTORY
 IMAGE_DIRECTORY_ENTRY
 IMAGE_EXPORT_DIRECTORY
 
+// Checker
 STATUS_CONTROL_C_EXIT
 
+// get exe machine
 PROCESS_MACHINE_INFORMATION
 GetProcessInformation

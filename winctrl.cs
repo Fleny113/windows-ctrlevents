@@ -1,10 +1,14 @@
 #:package Microsoft.Windows.CsWin32@*
 #:property CsWin32RunAsBuildTask=true
+#:property DisableRuntimeMarshalling=true
+#:property LangVersion=preview
 
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
@@ -16,9 +20,9 @@ using Windows.Win32.System.SystemInformation;
 using Windows.Win32.System.SystemServices;
 using Windows.Win32.System.Threading;
 
-if (!OperatingSystem.IsWindows())
+if (!OperatingSystem.IsWindowsVersionAtLeast(8))
 {
-    Console.Error.WriteLine("This program is only supported on Windows.");
+    Console.Error.WriteLine("This program is only supported on Windows Version 8+.");
     return -1;
 }
 
@@ -27,10 +31,8 @@ var utf8EncodingWithoutBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: f
 var psi = new ProcessStartInfo
 {
     FileName = args[0],
-    // StartDetached = true,
     StartSuspended = true,
     CreateNewProcessGroup = true,
-    // CreateNoWindow = true,
     RedirectStandardOutput = true,
     RedirectStandardError = true,
     RedirectStandardInput = true,
@@ -54,15 +56,8 @@ if (process is null)
 
 Console.WriteLine($"Started process with PID: {process.Id}");
 
-process.EnableRaisingEvents = true;
-
 process.BeginErrorReadLine();
 process.BeginOutputReadLine();
-
-process.Exited += (sender, e) =>
-{
-    Console.WriteLine($"Process exited with code: 0x{process.ExitCode:X}");
-};
 process.OutputDataReceived += (sender, e) =>
 {
     if (e.Data is not null)
@@ -78,12 +73,15 @@ process.ErrorDataReceived += (sender, e) =>
     }
 };
 
-if (!EnableCtrlCHandling(process))
+using var cts = new CancellationTokenSource(1000);
+if (!await EnableCtrlCHandlingAsync(process.SafeHandle, cts.Token))
 {
     Console.WriteLine("Failed to enable Ctrl+C handling.");
     process.Kill();
     return -1;
 }
+
+Console.WriteLine($"Successfully enabled Ctrl-C");
 
 process.SafeHandle.Resume();
 
@@ -106,198 +104,199 @@ Console.WriteLine($"Process exited with code: 0x{exit.ExitCode:X} (Canceled: {ex
 
 return exit.Canceled || exit.ExitCode != NTSTATUS.STATUS_CONTROL_C_EXIT ? -1 : 0;
 
-static bool EnableCtrlCHandling(Process process)
+[SupportedOSPlatform("Windows8.0")]
+static unsafe async Task<bool> EnableCtrlCHandlingAsync(SafeProcessHandle handle, CancellationToken ct)
 {
-    Debug.Assert(OperatingSystem.IsWindowsVersionAtLeast(8));
+    PROCESS_MACHINE_INFORMATION info = default;
 
-    PROCESS_MACHINE_INFORMATION info = new();
-
-    if (!PInvoke.GetProcessInformation(process.SafeHandle, PROCESS_INFORMATION_CLASS.ProcessMachineTypeInfo, MemoryMarshal.AsBytes(new Span<PROCESS_MACHINE_INFORMATION>(ref info))))
-    {
-        Console.WriteLine($"Failed to get process information: {Marshal.GetLastWin32Error()}");
+    if (!PInvoke.GetProcessInformation(handle, PROCESS_INFORMATION_CLASS.ProcessMachineTypeInfo, AsBytes(ref info)))
         return false;
-    }
 
     var processMachineType = info.ProcessMachine;
     Console.WriteLine($"Process machine type: 0x{processMachineType:X}");
 
-    Span<byte> returnStub = processMachineType switch
+    var (ret, stub) = processMachineType switch
     {
-        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_AMD64 => Stubs.x86_64Return,
-        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_I386 => Stubs.x86_64Return,
-        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_ARM64 => Stubs.arm64Return,
+        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_AMD64 => (Stubs.x86_64Return, Stubs.x64Stub),
+        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_I386 => (Stubs.x86_64Return, Stubs.x86Stub),
+        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_ARM64 => (Stubs.arm64Return, Stubs.arm64Stub),
         _ => throw new NotSupportedException($"Unsupported process machine type: {processMachineType:X}"),
     };
 
-    if (!RunCodeInRemoteThread(process, returnStub, out var exitCode) || exitCode != 0)
-    {
-        Console.WriteLine($"Failed to run code in remote thread: {Marshal.GetLastWin32Error()}");
+    var maxLength = Math.Max(ret.Length, stub.StubSize);
+
+    var stubAllocation = PInvoke.VirtualAllocEx(handle, null, (uint)maxLength, VIRTUAL_ALLOCATION_TYPE.MEM_COMMIT | VIRTUAL_ALLOCATION_TYPE.MEM_RESERVE, PAGE_PROTECTION_FLAGS.PAGE_EXECUTE_READWRITE);
+    if (stubAllocation is null)
         return false;
-    }
-    Console.WriteLine($"Successfully run the empty thread (exit code: 0x{exitCode:X})");
 
-    if (!GetRemoteProcedureAddress(process, "kernel32.dll", "SetConsoleCtrlHandler", out var procedureAddress))
+    Console.WriteLine($"Allocated {maxLength} at 0x{(nuint)stubAllocation:X} in the remote process");
+
+    try
     {
-        Console.WriteLine($"Failed to get remote procedure address: {Marshal.GetLastWin32Error()}");
-        return false;
-    }
-
-    PatchableStub stub = processMachineType switch
-    {
-        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_AMD64 => Stubs.x64Stub,
-        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_I386 => Stubs.x86Stub,
-        IMAGE_FILE_MACHINE.IMAGE_FILE_MACHINE_ARM64 => Stubs.arm64Stub,
-        _ => throw new NotSupportedException($"Unsupported process machine type: {processMachineType:X}"),
-    };
-    Span<byte> patchedStub;
-    unsafe
-    {
-        patchedStub = stub.Patch(procedureAddress.Value.ToPointer());
-    }
-
-    Console.WriteLine($"Patched stub: {BitConverter.ToString(patchedStub.ToArray())}");
-
-    // SetConsoleCtrlHandler returns a BOOL, so success is exactly 1.
-    if (!RunCodeInRemoteThread(process, patchedStub, out exitCode) || exitCode != 1)
-    {
-        Console.WriteLine($"Failed to run code in remote thread: {Marshal.GetLastWin32Error()}");
-        return false;
-    }
-    Console.WriteLine($"Successfully run Ctrl-C thread (exit code: 0x{exitCode:X})");
-
-    return true;
-}
-
-static bool GetRemoteProcedureAddress(Process process, string moduleName, string procedureName, [NotNullWhen(true)] out UIntPtr? address)
-{
-    MODULEENTRY32W? moduleEntry;
-    var start = Stopwatch.GetTimestamp();
-    while (!TryFindRemoteModule((uint)process.Id, moduleName, out moduleEntry))
-    {
-        if (Stopwatch.GetElapsedTime(start) > TimeSpan.FromSeconds(1))
-        {
-            address = null;
+        if (!RunCodeInRemoteThread(handle, stubAllocation, ret, out var exitCode) || exitCode != 0)
             return false;
-        }
-        Thread.Sleep(10);
-    }
 
-    UIntPtr moduleBase;
-    unsafe
+        Console.WriteLine($"Successfully run the empty thread");
+
+        if (await GetRemoteModuleRetryAsync((uint)handle.ProcessId, "kernel32.dll", ct) is not nuint moduleBase) 
+            return false;
+
+        Console.WriteLine($"Found module at address 0x{moduleBase.ToUInt64():X}");
+
+        if (!ResolveExportFromProcessMemory(handle, moduleBase, "SetConsoleCtrlHandler"u8, out var rva))
+            return false;
+
+        var procedureAddress = moduleBase + rva;
+
+        Console.WriteLine($"Resolved export from module at address 0x{(nuint)procedureAddress:X} with RVA 0x{(nuint)rva:X}");
+
+        Span<byte> patchedStub = stackalloc byte[stub.StubSize];
+        stub.Patch(procedureAddress.Value, patchedStub);
+
+        // SetConsoleCtrlHandler returns a BOOL, so success is exactly 1.
+        if (!RunCodeInRemoteThread(handle, stubAllocation, patchedStub, out exitCode) || exitCode != 1)
+            return false;
+
+        return true;
+    }
+    finally
     {
-        moduleBase = new UIntPtr(moduleEntry.Value.modBaseAddr);
+        PInvoke.VirtualFreeEx(handle, stubAllocation, 0, VIRTUAL_FREE_TYPE.MEM_RELEASE);
     }
-
-    Console.WriteLine($"Found module {moduleName} at address 0x{moduleBase.ToUInt64():X} from {moduleEntry.Value.szModule} after {Stopwatch.GetElapsedTime(start).TotalSeconds:F2}s");
-
-    if (!ResolveExportFromProcessMemory(process, moduleBase, procedureName, out var rva))
-    {
-        Console.WriteLine($"Failed to resolve export {procedureName} from module {moduleName}");
-        address = null;
-        return false;
-    }
-
-    address = moduleBase + rva;
-    Console.WriteLine($"Resolved export {procedureName} from module {moduleName} at address 0x{address.Value.ToUInt64():X} with RVA 0x{rva:X}");
-    return true;
 }
 
-static unsafe bool ResolveExportFromProcessMemory(Process process, nuint moduleBase, string procedureName, out uint rva)
-{
-    rva = 0;
+static Span<byte> AsBytes<T>(ref T structure) where T : struct => MemoryMarshal.AsBytes(new Span<T>(ref structure));
 
-    if (!ReadRemote(process.SafeHandle, moduleBase, out IMAGE_DOS_HEADER dos) || dos.e_magic != PInvoke.IMAGE_DOS_SIGNATURE)
+[SupportedOSPlatform("Windows5.1.2600")]
+static async Task<nuint?> GetRemoteModuleRetryAsync(uint pid, string moduleName, CancellationToken ct)
+{
+    if (TryFindRemoteModule(pid, moduleName, out var moduleBase))
+        return moduleBase;           
+
+    using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
+
+    try
+    {
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            if (TryFindRemoteModule(pid, moduleName, out moduleBase))
+                return moduleBase;
+        }
+    } 
+    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+    {
+    } 
+
+    return null;
+}
+
+static nuint GetDataDirectoryOffset64()
+{
+    IMAGE_OPTIONAL_HEADER64 header = default;
+    return (nuint)((byte*)&header.DataDirectory - (byte*)&header);
+}
+
+static nuint GetDataDirectoryOffset32()
+{
+    IMAGE_OPTIONAL_HEADER32 header = default;
+    return (nuint)((byte*)&header.DataDirectory - (byte*)&header);
+}
+
+static bool ResolveExportFromProcessMemory(SafeProcessHandle handle, nuint moduleBase, ReadOnlySpan<byte> procedureName, [NotNullWhen(true)] out uint? rva)
+{
+    rva = null;
+
+    if (!ReadRemote(handle, moduleBase, out IMAGE_DOS_HEADER dos) || dos.e_magic != PInvoke.IMAGE_DOS_SIGNATURE)
         return false;
 
-    nuint ntAddr = moduleBase + (nuint)dos.e_lfanew;
+    var ntAddr = moduleBase + (nuint)dos.e_lfanew;
 
-    if (!ReadRemote(process.SafeHandle, ntAddr, out uint signature) || signature != PInvoke.IMAGE_NT_SIGNATURE || !ReadRemote(process.SafeHandle, ntAddr + sizeof(uint), out IMAGE_FILE_HEADER fileHeader))
+    if (!ReadRemote(handle, ntAddr, out uint signature) || signature != PInvoke.IMAGE_NT_SIGNATURE)
         return false;
 
     // PE32 (i386 WOW64 child) and PE32+ (x64 / ARM64 child) place DataDirectory at different offsets.
-    nuint optAddr = ntAddr + sizeof(uint) + (nuint)sizeof(IMAGE_FILE_HEADER);
-    if (!ReadRemote(process.SafeHandle, optAddr, out ushort magic))
+    var optAddr = ntAddr + sizeof(uint) + (nuint)sizeof(IMAGE_FILE_HEADER);
+    if (!ReadRemote(handle, optAddr, out IMAGE_OPTIONAL_HEADER_MAGIC magic))
         return false;
 
-    int ddOffset = (IMAGE_OPTIONAL_HEADER_MAGIC)magic == IMAGE_OPTIONAL_HEADER_MAGIC.IMAGE_NT_OPTIONAL_HDR64_MAGIC
-        ? (int)Marshal.OffsetOf<IMAGE_OPTIONAL_HEADER64>(nameof(IMAGE_OPTIONAL_HEADER64.DataDirectory))
-        : (int)Marshal.OffsetOf<IMAGE_OPTIONAL_HEADER32>(nameof(IMAGE_OPTIONAL_HEADER32.DataDirectory));
+    var ddOffset = magic == IMAGE_OPTIONAL_HEADER_MAGIC.IMAGE_NT_OPTIONAL_HDR64_MAGIC ? GetDataDirectoryOffset64() : GetDataDirectoryOffset32();
 
-    nuint exportDirAddr = optAddr
-        + (nuint)ddOffset
-        + (nuint)((int)IMAGE_DIRECTORY_ENTRY.IMAGE_DIRECTORY_ENTRY_EXPORT * sizeof(IMAGE_DATA_DIRECTORY));
+    var exportDirAddr = optAddr + ddOffset + (nuint)((int)IMAGE_DIRECTORY_ENTRY.IMAGE_DIRECTORY_ENTRY_EXPORT * sizeof(IMAGE_DATA_DIRECTORY));
 
-    if (!ReadRemote(process.SafeHandle, exportDirAddr, out IMAGE_DATA_DIRECTORY exportDir) || exportDir.VirtualAddress == 0 || exportDir.Size < sizeof(IMAGE_EXPORT_DIRECTORY))
+    if (!ReadRemote(handle, exportDirAddr, out IMAGE_DATA_DIRECTORY exportDir) || exportDir.VirtualAddress == 0 || exportDir.Size < sizeof(IMAGE_EXPORT_DIRECTORY))
         return false;
+
+    var blockRva = exportDir.VirtualAddress;
 
     // One read of the whole export directory. The export tables and name strings live inside it.
-    byte[] block = new byte[exportDir.Size];
-    if (!ReadRemoteRaw(process.SafeHandle, moduleBase + exportDir.VirtualAddress, block))
+    var rented = ArrayPool<byte>.Shared.Rent((int)exportDir.Size);
+
+    try
     {
-        Console.WriteLine("Could not read child export directory.");
-        return false;
-    }
+        var block = rented.AsSpan(0, (int)exportDir.Size);
 
-    uint blockRva = exportDir.VirtualAddress;
-    IMAGE_EXPORT_DIRECTORY ed = MemoryMarshal.Read<IMAGE_EXPORT_DIRECTORY>(block);
-    if (ed.NumberOfNames == 0)
-        return false;
-
-    if (!TrySliceRva(block, blockRva, ed.AddressOfNames, checked((int)ed.NumberOfNames * sizeof(uint)), out var nameBytes) ||
-        !TrySliceRva(block, blockRva, ed.AddressOfNameOrdinals, checked((int)ed.NumberOfNames * sizeof(ushort)), out var ordinalBytes) ||
-        !TrySliceRva(block, blockRva, ed.AddressOfFunctions, checked((int)ed.NumberOfFunctions * sizeof(uint)), out var functionBytes))
-    {
-        return false;
-    }
-
-    ReadOnlySpan<uint> nameRvas = MemoryMarshal.Cast<byte, uint>(nameBytes);
-    ReadOnlySpan<ushort> nameOrdinals = MemoryMarshal.Cast<byte, ushort>(ordinalBytes);
-    ReadOnlySpan<uint> functionRvas = MemoryMarshal.Cast<byte, uint>(functionBytes);
-    ReadOnlySpan<byte> targetName = Encoding.UTF8.GetBytes(procedureName);
-
-    for (int i = 0; i < ed.NumberOfNames; i++)
-    {
-        uint nameRva = nameRvas[i];
-        if (nameRva < blockRva || nameRva - blockRva >= (uint)block.Length)
-            continue;
-
-        ReadOnlySpan<byte> nameTail = block.AsSpan((int)(nameRva - blockRva));
-
-        int nulIndex = nameTail.IndexOf((byte)0);
-        if (nulIndex < 0)
-            continue;
-
-        if (!nameTail[..nulIndex].SequenceEqual(targetName))
-            continue;
-
-        ushort index = nameOrdinals[i];
-        if (index >= ed.NumberOfFunctions)
+        if (!ReadRemoteRaw(handle, moduleBase + blockRva, block))
             return false;
 
-        uint functionRva = functionRvas[index];
-        if (functionRva >= blockRva && functionRva - blockRva < (uint)block.Length)
+        var ed = MemoryMarshal.Read<IMAGE_EXPORT_DIRECTORY>(block);
+        if (ed.NumberOfNames == 0)
             return false;
 
-        rva = functionRva;
-        return true;
-    }
+        if (!TrySliceRva(block, blockRva, ed.AddressOfNames, checked((int)ed.NumberOfNames * sizeof(uint)), out var nameBytes) ||
+            !TrySliceRva(block, blockRva, ed.AddressOfNameOrdinals, checked((int)ed.NumberOfNames * sizeof(ushort)), out var ordinalBytes) ||
+            !TrySliceRva(block, blockRva, ed.AddressOfFunctions, checked((int)ed.NumberOfFunctions * sizeof(uint)), out var functionBytes))
+        {
+            return false;
+        }
 
-    return false;
+        var nameRvas = MemoryMarshal.Cast<byte, uint>(nameBytes);
+        var nameOrdinals = MemoryMarshal.Cast<byte, ushort>(ordinalBytes);
+        var functionRvas = MemoryMarshal.Cast<byte, uint>(functionBytes);
+
+        for (int i = 0; i < ed.NumberOfNames; i++)
+        {
+            uint nameRva = nameRvas[i];
+            if (nameRva < blockRva || nameRva - blockRva >= exportDir.Size)
+                continue;
+
+            var nameTail = block[(int)(nameRva - blockRva)..];
+
+            int nulIndex = nameTail.IndexOf((byte)0);
+            if (nulIndex < 0)
+                continue;
+
+            if (!nameTail[..nulIndex].SequenceEqual(procedureName))
+                continue;
+
+            ushort index = nameOrdinals[i];
+            if (index >= ed.NumberOfFunctions)
+                return false;
+
+            uint functionRva = functionRvas[index];
+            if (functionRva >= blockRva && functionRva - blockRva < exportDir.Size)
+                return false;
+
+            rva = functionRva;
+            return true;
+        }
+
+        return false;
+    }
+    finally
+    {
+        ArrayPool<byte>.Shared.Return(rented);
+    }
 }
 
 static bool TrySliceRva(ReadOnlySpan<byte> block, uint blockRva, uint rva, int size, out ReadOnlySpan<byte> slice)
 {
     slice = default;
     if (rva < blockRva)
-    {
         return false;
-    }
 
     uint offset = rva - blockRva;
     if (offset > (uint)block.Length || size < 0 || size > block.Length - (int)offset)
-    {
         return false;
-    }
 
     slice = block.Slice((int)offset, size);
     return true;
@@ -306,104 +305,63 @@ static bool TrySliceRva(ReadOnlySpan<byte> block, uint blockRva, uint rva, int s
 static bool ReadRemote<T>(SafeProcessHandle handle, nuint address, out T value) where T : unmanaged
 {
     value = default;
-    return ReadRemoteRaw(handle, address, MemoryMarshal.AsBytes(new Span<T>(ref value)));
+    return ReadRemoteRaw(handle, address, AsBytes(ref value));
 }
 
-static unsafe bool ReadRemoteRaw(SafeProcessHandle handle, nuint address, Span<byte> buffer)
-{
-    return PInvoke.ReadProcessMemory(handle, (void*)address, buffer, out var bytesRead) && bytesRead == (nuint)buffer.Length;
-}
+static unsafe bool ReadRemoteRaw(SafeProcessHandle handle, nuint address, Span<byte> buffer) => PInvoke.ReadProcessMemory(handle, (void*)address, buffer, out var bytesRead) && bytesRead == (nuint)buffer.Length;
 
-static unsafe bool RunCodeInRemoteThread(Process process, Span<byte> code, [NotNullWhen(true)] out uint? exitCode)
+[SupportedOSPlatform("Windows5.1.2600")]
+static unsafe bool RunCodeInRemoteThread(SafeHandle handle, void* stubAllocation, Span<byte> code, [NotNullWhen(true)] out uint? exitCode)
 {
-    Debug.Assert(OperatingSystem.IsWindowsVersionAtLeast(5, 1, 2600));
+    exitCode = null;
 
-    var alloc = PInvoke.VirtualAllocEx(process.SafeHandle, null, (uint)code.Length, VIRTUAL_ALLOCATION_TYPE.MEM_COMMIT | VIRTUAL_ALLOCATION_TYPE.MEM_RESERVE, PAGE_PROTECTION_FLAGS.PAGE_EXECUTE_READWRITE);
-    if (alloc is null)
+    if (!PInvoke.WriteProcessMemory(handle, stubAllocation, code, out var bytesWritten) || bytesWritten != (uint)code.Length)
+        return false;
+
+    using var threadHandle = PInvoke.CreateRemoteThread(handle, null, 0, (delegate* unmanaged[Stdcall]<void*, uint>)stubAllocation, null, 0, out _);
+    if (threadHandle.IsInvalid)
+        return false;
+
+    if (PInvoke.WaitForSingleObject(threadHandle, 1000) != WAIT_EVENT.WAIT_OBJECT_0)
     {
-        exitCode = null;
+        PInvoke.TerminateThread(threadHandle, 0xFFFFFFFF);
         return false;
     }
 
-    try
-    {
-        if (!PInvoke.WriteProcessMemory(process.SafeHandle, alloc, code, out var bytesWritten) || bytesWritten != (uint)code.Length)
-        {
-            exitCode = null;
-            return false;
-        }
+    if (!PInvoke.GetExitCodeThread(threadHandle, out var exit))
+        return false;
 
-        using var threadHandle = PInvoke.CreateRemoteThread(process.SafeHandle, null, 0, (delegate* unmanaged[Stdcall]<void*, uint>)alloc, null, 0, out var threadId);
-        if (threadHandle.IsInvalid)
-        {
-            exitCode = null;
-            return false;
-        }
-
-        var wait = PInvoke.WaitForSingleObject(threadHandle, 2000);
-        if (wait == WAIT_EVENT.WAIT_TIMEOUT)
-        {
-            PInvoke.TerminateThread(threadHandle, 0xFFFFFFFF);
-            exitCode = null;
-            return false;
-        }
-
-        if (wait != WAIT_EVENT.WAIT_OBJECT_0)
-        {
-            exitCode = null;
-            return false;
-        }
-
-        if (!PInvoke.GetExitCodeThread(threadHandle, out var exit))
-        {
-            exitCode = null;
-            return false;
-        }
-
-        exitCode = exit;
-    }
-    finally
-    {
-        PInvoke.VirtualFreeEx(process.SafeHandle, alloc, 0, VIRTUAL_FREE_TYPE.MEM_RELEASE);
-    }
+    exitCode = exit;
 
     return true;
 }
 
-static bool TryFindRemoteModule(uint pid, string moduleName, [NotNullWhen(true)] out MODULEENTRY32W? moduleEntry)
+[SupportedOSPlatform("Windows5.1.2600")]
+static unsafe bool TryFindRemoteModule(uint pid, string moduleName, [NotNullWhen(true)] out nuint? moduleEntry)
 {
-    Debug.Assert(OperatingSystem.IsWindowsVersionAtLeast(5, 1, 2600));
-
+    moduleEntry = null;
     using var snapshot = PInvoke.CreateToolhelp32Snapshot_SafeHandle(CREATE_TOOLHELP_SNAPSHOT_FLAGS.TH32CS_SNAPMODULE | CREATE_TOOLHELP_SNAPSHOT_FLAGS.TH32CS_SNAPMODULE32, pid);
 
     if (snapshot.IsInvalid)
-    {
-        moduleEntry = null;
         return false;
-    }
 
-    MODULEENTRY32W entry = new();
-    unsafe
+    MODULEENTRY32W entry = new()
     {
-        entry.dwSize = (uint)sizeof(MODULEENTRY32W);
-    }
+        dwSize = (uint)sizeof(MODULEENTRY32W)
+    };
 
     if (!PInvoke.Module32FirstW(snapshot, ref entry))
-    {
-        moduleEntry = null;
         return false;
-    }
 
     do
     {
         if (entry.szModule.AsReadOnlySpan().SliceAtNull().Equals(moduleName, StringComparison.OrdinalIgnoreCase))
         {
-            moduleEntry = entry;
+            moduleEntry = (nuint)entry.modBaseAddr;
             return true;
         }
     } while (PInvoke.Module32NextW(snapshot, ref entry));
 
-    moduleEntry = null;
     return false;
 }
 
@@ -451,44 +409,38 @@ static class Stubs
     ], offset: 12);
 }
 
-closed class PatchableStub
+closed class PatchableStub(int stubSize)
 {
-    public abstract unsafe Span<byte> Patch(void* address);
+    public readonly int StubSize = stubSize;
+
+    public abstract void Patch(nuint address, Span<byte> destination);
 }
 
-sealed class PatchableStubX86(byte[] stub, int offset, int size) : PatchableStub
+sealed class PatchableStubX86(byte[] stub, int offset, int size) : PatchableStub(stub.Length)
 {
-    public override unsafe Span<byte> Patch(void* address)
+    public override void Patch(nuint address, Span<byte> destination)
     {
-        Span<byte> patchedStub = new byte[stub.Length];
-
-        stub.AsSpan().CopyTo(patchedStub);
-        new Span<byte>(&address, size).CopyTo(patchedStub.Slice(offset, size));
-
-        return patchedStub;
+        stub.CopyTo(destination);
+        new Span<byte>(&address, size).CopyTo(destination.Slice(offset, size));
     }
 }
 
-sealed class PatchableStubArm64(byte[] stub, int offset) : PatchableStub
+sealed class PatchableStubArm64(byte[] stub, int offset) : PatchableStub(stub.Length)
 {
-    public override unsafe Span<byte> Patch(void* address)
+    public override void Patch(nuint address, Span<byte> destination)
     {
-        Span<byte> patchedStub = new byte[stub.Length];
-
-        stub.AsSpan().CopyTo(patchedStub);
+        stub.CopyTo(destination);
 
         for (int i = 0; i < 4; i++)
         {
-            int istructionOffset = offset + i * 4;
-            uint instruction = BinaryPrimitives.ReadUInt32LittleEndian(patchedStub[istructionOffset..]);
+            int instructionOffset = offset + i * 4;
+            uint instruction = BinaryPrimitives.ReadUInt32LittleEndian(destination[instructionOffset..]);
 
             instruction &= ~(0xFFFFu << 5);
             uint imm16 = (uint)(((ulong)address >> (i * 16)) & 0xFFFFu);
             instruction |= imm16 << 5;
 
-            BinaryPrimitives.WriteUInt32LittleEndian(patchedStub[istructionOffset..], instruction);
+            BinaryPrimitives.WriteUInt32LittleEndian(destination[instructionOffset..], instruction);
         }
-
-        return patchedStub;
     }
 }
