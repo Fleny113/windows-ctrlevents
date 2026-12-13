@@ -51,7 +51,7 @@ int main()
     si.cb = sizeof(STARTUPINFO);
 
     if (!CreateProcess(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                       CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
+                       CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
                        nullptr, nullptr, &si, &pi))
     {
         std::cout << std::format("CreateProcess failed: {}\n", GetLastError());
