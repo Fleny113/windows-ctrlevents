@@ -51,7 +51,7 @@ int main()
     si.cb = sizeof(STARTUPINFO);
 
     if (!CreateProcess(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                       CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
+                       CREATE_NEW_CONSOLE | CREATE_SUSPENDED,
                        nullptr, nullptr, &si, &pi))
     {
         std::cout << std::format("CreateProcess failed: {}\n", GetLastError());
@@ -60,14 +60,14 @@ int main()
     std::cout << std::format("[parent] child pid={}\n", pi.dwProcessId);
     std::this_thread::sleep_for(1s);
 
-    if (!EnableCtrlCInChild(pi.hProcess, pi.dwProcessId))
+    /*if (!EnableCtrlCInChild(pi.hProcess, pi.dwProcessId))
     {
         std::cout << "[parent] injection failed, not resuming child\n";
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         return 2;
-    }
+    }*/
 
     std::cout << std::format("[parent] resuming child\n");
     std::this_thread::sleep_for(1s);
