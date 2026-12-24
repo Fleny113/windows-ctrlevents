@@ -3,6 +3,7 @@ CTRL_BREAK_EVENT
 
 STATUS_CONTROL_C_EXIT
 
+FreeConsole
 AttachConsole
 SetConsoleCtrlHandler
 GenerateConsoleCtrlEvent

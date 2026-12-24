@@ -53,8 +53,6 @@ if (process is null)
 
 Console.WriteLine($"Started process with PID: {process.Id}");
 
-process.BeginErrorReadLine();
-process.BeginOutputReadLine();
 process.OutputDataReceived += (sender, e) =>
 {
     if (e.Data is not null)
@@ -69,6 +67,9 @@ process.ErrorDataReceived += (sender, e) =>
         Console.WriteLine($"[stderr] {e.Data}");
     }
 };
+process.BeginErrorReadLine();
+process.BeginOutputReadLine();
+
 
 await Task.Delay(3000);
 
@@ -80,6 +81,7 @@ try {
     var exitStatus = await process.WaitForExitStatusAsync(cts.Token);
 
     Console.WriteLine($"FAIL: Process exited with code {exitStatus.ExitCode} after sending CTRL_BREAK_EVENT.");
+    return 1;
 } catch (OperationCanceledException)
 {
     // This is good
@@ -95,7 +97,6 @@ var exitCode = process.SafeHandle.WaitForExitOrKillOnTimeout(TimeSpan.FromSecond
 if (exitCode.Canceled)
 {
     Console.WriteLine($"FAIL: Process did not exit after sending CTRL_C_EVENT.");
-    process.Kill(entireProcessTree: true);
     return 1;
 }
 else
@@ -122,9 +123,17 @@ static async Task<int> RunHelper(uint ev, uint pid)
             ArgumentList = { "--send-ctrl", ev.ToString(), pid.ToString() },
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            RedirectStandardInput = true,
             StartDetached = true,
             KillOnParentExit = true,
         }, cts.Token);
+
+        if (run.ExitStatus.ExitCode != 0)
+        {
+            Console.WriteLine($"Helper process failed with exit code {run.ExitStatus.ExitCode}.");
+            Console.WriteLine($"Helper stdout:\n{run.StandardOutput}");
+            Console.WriteLine($"Helper stderr:\n{run.StandardError}");
+        }
 
         return run.ExitStatus.ExitCode;
     }
@@ -143,14 +152,29 @@ static unsafe int RunSendCtrl(string eventStr, string pidStr)
     var ev = uint.Parse(eventStr);
     var pid = uint.Parse(pidStr);
 
-    if (!PInvoke.AttachConsole(pid))
+    if (!PInvoke.FreeConsole())
+    {
+        Console.Error.WriteLine($"FreeConsole failed: {Marshal.GetLastPInvokeError()}");
         return 1;
+    }
+
+    if (!PInvoke.AttachConsole(pid))
+    {
+        Console.Error.WriteLine($"AttachConsole failed: {Marshal.GetLastPInvokeError()}");
+        return 1;
+    }
 
     if (!PInvoke.SetConsoleCtrlHandler(&Handler, true))
-        return 2;
+    {
+        Console.Error.WriteLine($"SetConsoleCtrlHandler failed: {Marshal.GetLastPInvokeError()}");
+        return 1;
+    }
 
     if (!PInvoke.GenerateConsoleCtrlEvent(ev, 0))
-        return 3;
+    {
+        Console.Error.WriteLine($"GenerateConsoleCtrlEvent failed: {Marshal.GetLastPInvokeError()}");
+        return 1;
+    }
 
     return 0;
 }
