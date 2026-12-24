@@ -1,4 +1,4 @@
-name: Injector
+name: Tests
 
 on:
   push:
