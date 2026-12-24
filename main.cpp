@@ -5,7 +5,7 @@
 #include <thread>
 #include <iostream>
 #include <print>
-#iclude <chrono>
+#include <chrono>
 
 using namespace std::chrono_literals;
 
